@@ -188,6 +188,6 @@ On a factory-fresh Go Color 7 Gen II:
 
 - [x] Frontend fork: `alkiop/pagepotato` (forked from `koreader/koreader`, formerly named `koreader-reborn`)
 - [ ] Launcher fork (`koreader/android-luajit-launcher`), only if M0 shows it's needed: create as `alkiop/pagepotato-launcher`
-- [ ] Push the existing plugin from the previous Claude Code session to GitHub and link it here: `<repo/path>`. Until then, rebuild behaviour from the official BookOrbit and library-sync plugins and BookOrbit's docs, and list anything you couldn't infer.
-- [ ] BookOrbit version running on the server
+- [x] Existing plugin: received 2026-12-18. It's the official BookOrbit plugin 2.6.0, unchanged (see `docs/bookorbit-api.md`), so M1 ports from the official BookOrbit and library-sync plugins.
+- [x] BookOrbit version running on the server: 3.13.x
 - [ ] Final app name and package name (working: "Margin", `xyz.thakore.margin`)

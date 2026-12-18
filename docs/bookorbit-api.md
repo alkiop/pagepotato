@@ -9,7 +9,7 @@ Status: **M0 draft**, written without access to a running server. Everything her
 | `bookorbit/bookorbit` server (`server/src/modules/*`), shared types (`packages/types/src/*`) and `docs/API_KEYS.md` | `652e5ce` (2026-12-18); latest release tag `v3.13.0` | Routes, guards, request DTOs, response types |
 | Official KOReader plugin, `bookorbit/bookorbit` → `koreader-plugin/bookorbit.koplugin` | plugin `2.6.3`, same commit | What a KOReader client actually sends, and in what order |
 | `komadorirobin/library-sync.koplugin` | `e3ed3eb` (2026-12-17) | OPDS-based delivery and file organisation |
-| Prannoy's own plugin | **not available yet** | Not used. Anything it does differently isn't reflected here. |
+| Prannoy's plugin (uploaded 2026-12-18) | official plugin `2.6.0` | Identical, file for file, to the official plugin at BookOrbit commit `4814865` (2026-12-05), plus BookOrbit's generated `bookorbit_provision.lua` (server URL and KOReader login, kept out of the repo). No custom behaviour to port. |
 
 Prannoy's server runs **3.13.x** (confirmed 2026-12-18), so this matches. The plugin calls `GET /koreader/plugin/version` and gates features on the returned `capabilities` list; Margin should do the same (see §3.9).
 
@@ -271,4 +271,4 @@ This lines up with CLAUDE.md §8. Margin adds request polling and catalogue refr
 5. Metadata search is SSE only; Margin needs an SSE reader in Lua (§3.8).
 6. Exact `/app-info` auth and response shape (§3.1).
 7. ~~Server version~~: confirmed 3.13.x. Some DTO fields above are from `master` at `652e5ce`, slightly newer than the release.
-8. What Prannoy's earlier plugin did that these two don't. Once it's on GitHub, diff it against this document.
+8. ~~Prannoy's own plugin~~: received. It's the official plugin 2.6.0 with no changes, so there's nothing extra to port.
