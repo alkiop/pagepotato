@@ -1,0 +1,158 @@
+# Margin: build the Android APK with KOReader's official Android build container.
+#
+# This is deliberately separate from upstream's push_or_pr.yml / build.yml so that
+# rebasing on koreader/koreader never conflicts with it. It mirrors the steps
+# upstream CI runs for its `android-*` jobs (see .ci/build_jobs.yml and
+# .github/workflows/build_matrix.yml), restricted to the ABI the Boox Go Color 7
+# (Gen II) needs.
+
+name: Margin Android APK
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - "**"
+    tags-ignore:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: 'Android ABI (arm64 for the Go Color 7, arm for older devices)'
+        default: arm64
+        type: choice
+        options: [arm64, arm]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -eo pipefail {0}
+
+env:
+  # Keep in sync with the `android` image in .ci/build_jobs.yml.
+  KOANDROID_IMAGE: koreader/koandroid:6.0.0-22.04
+  ANDROID_ARCH: ${{ inputs.arch || 'arm64' }}
+  CLICOLOR_FORCE: '1'
+
+jobs:
+
+  apk:
+    name: APK (${{ inputs.arch || 'arm64' }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          show-progress: false
+
+      - name: Fetch upstream KOReader tags (for the version string)
+        # The fork carries no tags; tools/describe.sh needs them to produce
+        # e.g. v2026.07.2-123-gabcdef instead of v0000.00-0-g…
+        run: git fetch --no-tags --quiet https://github.com/koreader/koreader.git '+refs/tags/v*:refs/tags/v*' || echo 'WARNING: could not fetch upstream tags'
+
+      - name: Checkout submodules
+        run: git submodule update --depth 1 --init --jobs 4 --recursive
+
+      - name: Free disk space
+        # The NDK build plus Gradle needs more than the default runner leaves free.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Restore download cache
+        id: download-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: base/thirdparty/*/build
+          key: margin-download-${{ hashFiles('base/Makefile', 'base/thirdparty/*/CMakeLists.txt') }}
+
+      - name: Restore ccache
+        id: ccache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: ccache
+          key: margin-ccache-${{ env.ANDROID_ARCH }}-${{ github.sha }}
+          restore-keys: margin-ccache-${{ env.ANDROID_ARCH }}-
+
+      - name: Start build container
+        run: |
+          mkdir -p ccache "${HOME}/.gradle"
+          # kodev maps the runner's uid/gid into the container (same as upstream CI).
+          USER="$(id -un)" ./kodev docker create "${KOANDROID_IMAGE}" \
+            --env=CI=1 \
+            --env=CLICOLOR_FORCE=1 \
+            --env=TARGET="android-${ANDROID_ARCH}" \
+            --env=PARALLEL_JOBS=4 \
+            --env=CCACHE_DIR="${PWD}/ccache" \
+            --env=GRADLE_USER_HOME="${HOME}/.gradle" \
+            --volume="${HOME}:${HOME}"
+          docker container rename "$(docker container ls --latest --quiet)" kontainer
+          ./kodev docker kontainer exec bash -c 'ccache --max-size=300M && ccache --zero-stats'
+
+      - name: Download third-party sources
+        if: steps.download-cache.outputs.cache-hit != 'true'
+        run: ./kodev docker kontainer exec make download-all
+
+      - name: Save download cache
+        if: steps.download-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: base/thirdparty/*/build
+          key: ${{ steps.download-cache.outputs.cache-primary-key }}
+
+      - name: Build base
+        run: ./kodev docker kontainer exec make base
+
+      - name: Build frontend
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./kodev docker kontainer exec make --assume-old=base all
+
+      - name: Build APK
+        run: ./kodev docker kontainer exec make --assume-old=all skeleton update
+
+      - name: ccache stats
+        if: always()
+        run: ./kodev docker kontainer exec ccache --show-stats || true
+
+      - name: Save ccache
+        if: always() && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6.1.0
+        with:
+          path: ccache
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+
+      - name: Inspect APK
+        run: |
+          ls -l koreader-android-*.apk
+          ./kodev docker kontainer exec bash -c '
+            apk=$(ls koreader-android-*.apk | head -1)
+            aapt=$(ls -d /opt/android-sdk-linux/build-tools/*/aapt | tail -1)
+            "$aapt" dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label|native-code)"
+          ' | tee apk-info.txt
+          {
+            echo '### APK'
+            echo '```'
+            cat apk-info.txt
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: margin-android-${{ env.ANDROID_ARCH }}-${{ github.sha }}
+          path: |
+            koreader-android-*.apk
+            apk-info.txt
+          if-no-files-found: error
+          retention-days: 14
