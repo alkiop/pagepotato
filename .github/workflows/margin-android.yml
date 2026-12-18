@@ -58,7 +58,8 @@ jobs:
       - name: Fetch upstream KOReader tags (for the version string)
         # The fork carries no tags; tools/describe.sh needs them to produce
         # e.g. v2026.07.2-123-gabcdef instead of v0000.00-0-g…
-        run: git fetch --no-tags --quiet https://github.com/koreader/koreader.git '+refs/tags/v*:refs/tags/v*' || echo 'WARNING: could not fetch upstream tags'
+        run: |
+          git fetch --no-tags --quiet https://github.com/koreader/koreader.git '+refs/tags/v*:refs/tags/v*' || echo 'WARNING - could not fetch upstream tags'
 
       - name: Checkout submodules
         run: git submodule update --depth 1 --init --jobs 4 --recursive
