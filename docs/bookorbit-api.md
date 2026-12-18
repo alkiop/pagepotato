@@ -11,7 +11,7 @@ Status: **M0 draft**, written without access to a running server. Everything her
 | `komadorirobin/library-sync.koplugin` | `e3ed3eb` (2026-12-17) | OPDS-based delivery and file organisation |
 | Prannoy's own plugin | **not available yet** | Not used. Anything it does differently isn't reflected here. |
 
-When Prannoy's server version is known, diff it against `v3.13.0`. The plugin calls `GET /koreader/plugin/version` and gates features on the returned `capabilities` list; Margin should do the same (see §3.9).
+Prannoy's server runs **3.13.x** (confirmed 2026-12-18), so this matches. The plugin calls `GET /koreader/plugin/version` and gates features on the returned `capabilities` list; Margin should do the same (see §3.9).
 
 ---
 
@@ -264,5 +264,5 @@ This lines up with CLAUDE.md §8. Margin adds request polling and catalogue refr
 4. No `updatedSince` on the request list, so polling compares locally (§3.8).
 5. Metadata search is SSE only; Margin needs an SSE reader in Lua (§3.8).
 6. Exact `/app-info` auth and response shape (§3.1).
-7. Whether Prannoy's server runs `v3.13.0` or something older. Capability names and some DTO fields above are from `master` at `652e5ce`.
+7. ~~Server version~~: confirmed 3.13.x. Some DTO fields above are from `master` at `652e5ce`, slightly newer than the release.
 8. What Prannoy's earlier plugin did that these two don't. Once it's on GitHub, diff it against this document.
