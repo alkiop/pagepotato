@@ -27,7 +27,13 @@ CLAUDE.md assumes a single BookOrbit **API key**. The server actually has three 
 
 So everything Margin needs for **reading** (progress, highlights, sessions, catalogue, downloads) lives behind KOReader sync credentials, and **requests** live behind the general API.
 
-### Proposed resolution (needs Prannoy's decision)
+### Decision (2026-12-18)
+
+Prannoy already has a KOReader sync login in use on another device. **Margin's setup asks for that existing KOReader username and password once**, plus the API key for requests and metadata search. Margin never creates, resets or changes the KOReader credential, so other devices keep working. Both secrets are stored with Android Keystore-backed encryption; the password is kept only as `md5(password)`, which is what the server expects in `x-auth-key`.
+
+Setup validates both: `GET /api/v1/auth/me` with the key (shows the user's name), then `GET /api/v1/koreader/users/auth` with the KOReader headers. The options considered are kept below for reference.
+
+### Options considered
 
 **Option A (recommended): the API key provisions the KOReader credential.**
 
@@ -258,7 +264,7 @@ This lines up with CLAUDE.md §8. Margin adds request polling and catalogue refr
 
 ## 5. Open questions and guesses, in one list
 
-1. **Credential model** (§1). Option A needs the API key to have write access plus `koreader_sync`. Does Prannoy already have KOReader sync credentials in use elsewhere?
+1. ~~Credential model~~: decided. Reuse the existing KOReader login plus the API key (§1). The API key needs `book_request_access` and write access (to file requests).
 2. Whether a non-official `pluginVersion` string is accepted everywhere (§2).
 3. `matchedBookId` vs `targetBookId` after a request is imported (§3.3).
 4. No `updatedSince` on the request list, so polling compares locally (§3.8).
