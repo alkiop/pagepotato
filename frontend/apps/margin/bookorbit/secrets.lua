@@ -55,10 +55,6 @@ local function memoryBackend(kind, persistent)
             values[name] = nil
             return true
         end,
-        clear = function()
-            values = {}
-            return true
-        end,
     }
 end
 
@@ -68,17 +64,6 @@ end
 
 function Secrets.placeholder()
     return memoryBackend("placeholder", false)
-end
-
---- Clears every Margin secret from a backend (sign out).
-function Secrets.clearAll(backend)
-    for name in pairs(NAMES) do backend:delete(name) end
-end
-
---- Renders a secret for logs and diagnostics: never the value itself.
-function Secrets.redact(value)
-    if type(value) ~= "string" or value == "" then return "(unset)" end
-    return "(set, " .. #value .. " chars)"
 end
 
 return Secrets

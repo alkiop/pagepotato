@@ -10,6 +10,7 @@ Server address, credentials and device identity for the BookOrbit service.
 ]]
 
 local Errors = require("apps/margin/bookorbit/errors")
+local Secrets = require("apps/margin/bookorbit/secrets")
 local Url = require("apps/margin/bookorbit/url")
 
 local Config = {}
@@ -116,7 +117,7 @@ function Config:setCredentials(creds)
 end
 
 function Config:signOut()
-    for name in pairs(require("apps/margin/bookorbit/secrets").NAMES) do
+    for name in pairs(Secrets.NAMES) do
         self.ctx.secrets:delete(name)
     end
 end

@@ -87,12 +87,6 @@ function Capabilities:supports(feature)
 end
 
 --- Records a confirmed "unsupported" seen on a feature's own route (a 404).
-function Capabilities:markUnsupported(feature)
-    if self.cache and self.cache.key == cacheKey(self.ctx) then
-        self.cache.names[feature] = nil
-    end
-end
-
 --- Returns the list of REQUIRED capabilities the server lacks (empty when fine),
 -- or nil, Error when the answer is unknown.
 function Capabilities:missingRequired()

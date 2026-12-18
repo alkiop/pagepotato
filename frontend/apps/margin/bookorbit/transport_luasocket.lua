@@ -48,11 +48,9 @@ function Transport:request(req)
     local timed_out = false
     local sink_err
     local user_sink = req.sink
-    local function sink(chunk, err)
-        if chunk == nil then
-            if user_sink then return user_sink(nil, err) end
-            return 1
-        end
+    local function sink(chunk)
+        -- ltn12 signals the end of the body with nil; user sinks only see data.
+        if chunk == nil or chunk == "" then return 1 end
         if deadline and self.clock() > deadline then
             timed_out = true
             return nil, "timeout"
