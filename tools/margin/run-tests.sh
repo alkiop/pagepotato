@@ -11,13 +11,13 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 BUSTED="$(command -v busted)"
 suite="${1:-unit}"
 case "${suite}" in
-    unit) dirs=(spec/margin/unit) ;;
-    integration) dirs=(spec/margin/integration) ;;
-    all) dirs=(spec/margin/unit spec/margin/integration) ;;
+    unit) dirs=(tools/margin/spec/unit) ;;
+    integration) dirs=(tools/margin/spec/integration) ;;
+    all) dirs=(tools/margin/spec/unit tools/margin/spec/integration) ;;
     *)
         echo "usage: $0 [unit|integration|all]" >&2
         exit 2
         ;;
 esac
 
-exec luajit "${BUSTED}" --helper=spec/margin/helpers/setup.lua --pattern=_spec "${dirs[@]}"
+exec luajit "${BUSTED}" --helper=tools/margin/spec/helpers/setup.lua --pattern=_spec "${dirs[@]}"

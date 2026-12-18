@@ -10,4 +10,4 @@ Files added by Margin that upstream doesn't have (no rebase conflicts expected):
 
 - `CLAUDE.md`, `docs/*`
 - `.github/workflows/margin-android.yml`, `.github/workflows/margin-tests.yml`
-- `frontend/apps/margin/`, `spec/margin/`, `tools/margin/` (M1: BookOrbit service, its specs, the mock server; no upstream file is modified)
+- `frontend/apps/margin/`, `tools/margin/` (specs in `tools/margin/spec/`, outside `spec/` so upstream's test runner does not pick them up) (M1: BookOrbit service, its specs, the mock server; no upstream file is modified)

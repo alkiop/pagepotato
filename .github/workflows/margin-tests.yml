@@ -33,7 +33,7 @@ jobs:
       - name: Install test tools
         run: sudo apt-get update && sudo apt-get install -y luajit lua-busted lua-cjson lua-socket lua-check python3
       - name: Lint
-        run: luacheck --config .luacheckrc frontend/apps/margin spec/margin
+        run: luacheck --config .luacheckrc frontend/apps/margin tools/margin/spec
       - name: Unit specs
         run: tools/margin/run-tests.sh unit
       - name: Integration specs (mock BookOrbit)

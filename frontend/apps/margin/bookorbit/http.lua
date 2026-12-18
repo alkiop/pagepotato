@@ -2,7 +2,7 @@
 HTTP client for the BookOrbit service.
 
 Sits on an injected transport (see transport_luasocket.lua for the real one and
-spec/margin/helpers/fake_transport.lua for the test one). The transport
+tools/margin/spec/helpers/fake_transport.lua for the test one). The transport
 contract is small:
 
     transport:request{

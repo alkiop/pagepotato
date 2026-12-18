@@ -34,7 +34,7 @@ sudo apt-get install -y luajit lua-busted lua-cjson lua-socket lua-check python3
 git submodule update --init --depth 1 -- base     # only ffi/sha2.lua is used
 tools/margin/run-tests.sh unit          # fake transport, no network
 tools/margin/run-tests.sh integration   # real LuaSocket transport against the mock server
-luacheck --config .luacheckrc frontend/apps/margin spec/margin
+luacheck --config .luacheckrc frontend/apps/margin tools/margin/spec
 ```
 
 CI: `.github/workflows/margin-tests.yml`. Mock server: `python3 tools/margin/mock-bookorbit/server.py --port 0` (prints the port; stdlib only). It accepts the API key `bok_` + 49 `a`, and the KOReader login `reader` / password `correct horse`; it seeds two tiny generated EPUBs, serves SSE search and ranged downloads, and `POST /__mock/requests/<id>` drives a request's status (`approved`, `available` + `matchedBookId`, ...). `GET /__mock/state` shows what it received.

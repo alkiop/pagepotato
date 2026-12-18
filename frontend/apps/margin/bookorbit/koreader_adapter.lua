@@ -2,7 +2,7 @@
 Builds the BookOrbit service from KOReader's own modules (device only).
 
 Not covered by the busted specs: it needs the KOReader runtime. The specs build
-the service with spec/margin/helpers/build.lua instead.
+the service with tools/margin/spec/helpers/build.lua instead.
 
 Secrets use the in-memory placeholder (secrets.lua): nothing is written to disk
 until the Keystore-backed store exists, so the device asks again after a restart.

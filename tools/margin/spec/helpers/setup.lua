@@ -3,6 +3,6 @@
 package.path = table.concat({
     "frontend/?.lua",
     "base/?.lua",
-    "spec/margin/?.lua",
+    "tools/margin/spec/?.lua",
     package.path,
 }, ";")
