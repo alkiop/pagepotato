@@ -14,7 +14,10 @@ case "${suite}" in
     unit) dirs=(spec/margin/unit) ;;
     integration) dirs=(spec/margin/integration) ;;
     all) dirs=(spec/margin/unit spec/margin/integration) ;;
-    *) echo "usage: $0 [unit|integration|all]" >&2; exit 2 ;;
+    *)
+        echo "usage: $0 [unit|integration|all]" >&2
+        exit 2
+        ;;
 esac
 
 exec luajit "${BUSTED}" --helper=spec/margin/helpers/setup.lua --pattern=_spec "${dirs[@]}"
