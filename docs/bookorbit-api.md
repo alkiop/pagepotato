@@ -1,0 +1,268 @@
+# BookOrbit API, as Margin will use it
+
+Status: **M0 draft**, written without access to a running server. Everything here comes from reading source code. Items marked **[GUESS]** are inferences that need checking against the real server; items marked **[VERIFY]** are read from source but depend on how Prannoy's server is configured.
+
+## Sources
+
+| Source | Revision read | What it gave us |
+| --- | --- | --- |
+| `bookorbit/bookorbit` server (`server/src/modules/*`), shared types (`packages/types/src/*`) and `docs/API_KEYS.md` | `652e5ce` (2026-12-18); latest release tag `v3.13.0` | Routes, guards, request DTOs, response types |
+| Official KOReader plugin, `bookorbit/bookorbit` → `koreader-plugin/bookorbit.koplugin` | plugin `2.6.3`, same commit | What a KOReader client actually sends, and in what order |
+| `komadorirobin/library-sync.koplugin` | `e3ed3eb` (2026-12-17) | OPDS-based delivery and file organisation |
+| Prannoy's own plugin | **not available yet** | Not used. Anything it does differently isn't reflected here. |
+
+When Prannoy's server version is known, diff it against `v3.13.0`. The plugin calls `GET /koreader/plugin/version` and gates features on the returned `capabilities` list; Margin should do the same (see §3.9).
+
+---
+
+## 1. The big finding: two credentials, not one
+
+CLAUDE.md assumes a single BookOrbit **API key**. The server actually has three authentication schemes, and the KOReader sync surface does **not** accept API keys.
+
+| Surface | Path prefix | Auth | Accepts API key? |
+| --- | --- | --- | --- |
+| General REST API (requests, metadata search, account, `auth/me`) | `/api/v1/...` | `Authorization: Bearer <JWT or bok_ key>` or `X-Api-Key: bok_...` | **Yes** |
+| KOReader sync and catalogue (progress, highlights, reading sessions, status/rating, catalogue, downloads) | `/api/v1/koreader/...` (routes marked `@Public() @UseGuards(KoreaderAuthGuard)`) | `x-auth-user: <koreader username>` + `x-auth-key: <md5(password) hex>` | **No.** `KoreaderAuthGuard` only reads `x-auth-user` / `x-auth-key` |
+| OPDS (used by library-sync) | `/api/v1/opds/...` | HTTP Basic with a separate *OPDS user* | No |
+
+So everything Margin needs for **reading** (progress, highlights, sessions, catalogue, downloads) lives behind KOReader sync credentials, and **requests** live behind the general API.
+
+### Proposed resolution (needs Prannoy's decision)
+
+**Option A (recommended): the API key provisions the KOReader credential.**
+
+`POST/PATCH/GET /api/v1/koreader/credentials` are ordinary authenticated routes guarded by `@RequirePermission(koreader_sync)`. `koreader_sync` is in `API_KEY_GRANTABLE_PERMISSIONS`, and these routes are not on the list of routes that refuse API keys (only `auth`, `user`, `api-key`, `jobs`, `ai*`, `achievement`, `book-generation` and `story-edits` controllers carry `@ApiKeyForbidden`). So at setup Margin can:
+
+1. Take server URL + API key. Call `GET /api/v1/auth/me` and show `name`.
+2. `GET /api/v1/koreader/credentials`. If it returns 404 or empty, `POST /api/v1/koreader/credentials {username, password}` with a random 32-char password. Margin keeps the password in Android Keystore-backed storage and sends `md5(password)` as `x-auth-key`.
+
+Catch: **each user has at most one KOReader credential** (`createCredentials` throws `409 KOReader credentials already exist`). If Prannoy already uses KOReader sync credentials on another device, Margin must either (a) ask for that existing username and password once, or (b) `PATCH` a new password, which **logs out every other KOReader device**. The setup wizard needs to ask which.
+
+API key scope needed for Option A: **Read and write** access, plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[VERIFY: the catalogue file download is under the KOReader guard, so the API key's permissions probably don't matter there; the KOReader user's own permissions do]**.
+
+**Option B:** ask for both credentials in setup (API key, then KOReader username and password). Simpler server-side, worse first-run experience.
+
+**Option C:** use only the general `/api/v1` API with the key. Rejected for M1: the general annotation and progress routes speak web-reader positions, not KOReader xpointers and partial-MD5 hashes. We'd lose server-side position conversion, hash matching and the reading-session builder that already exist for KOReader.
+
+### Header details
+
+- General API: send exactly one credential. A request carrying both an API key and a session token gets `401` (`API_KEYS.md`). Keys start with `bok_` and are 53 characters long. Keys in query strings are ignored.
+- KOReader API: `x-auth-key` may be either `md5(password)` as lowercase hex (what KOReader and the plugin send) or the plaintext password; the server accepts both. Use md5.
+- Unauthenticated KOReader failures are rate-limited per IP+username: `429` with `Retry-After`. Honour it.
+- `403 Sync is disabled` means the KOReader credential has `syncEnabled=false`.
+- The plugin also sends `accept: application/json`, `Content-Type: application/json`, and `Accept-Encoding: identity` on downloads.
+
+### Base URL normalisation (copy the plugin)
+
+User enters `https://books.example.com` (or with `/api/v1`, or `/api/v1/koreader`). Normalise to `https://books.example.com/api/v1`: strip trailing `/`, strip a trailing `/koreader`, then append `/api/v1` if missing. Reject whitespace, `?` and `#`. Redirects are followed manually; the plugin uses `redirect=false` and caps redirects.
+
+---
+
+## 2. Identity: how books are matched
+
+The KOReader surface identifies a book file by KOReader's **partial MD5** (`util.partialMD5`, the same value KOReader stores as `partial_md5_checksum` in the sidecar): MD5 over 1 KiB samples at offsets `1024 << (2*i)` for `i = -1..10`. The server stores this hash per book file; see `docs/KOREADER_HASH_MATCHING.md` upstream.
+
+- `POST /koreader/plugin/match-check` maps hashes to `{bookId, bookFileId}`.
+- Unmatched hashes come back in `unmatched` arrays and should be re-checked when `libraryVersion` changes.
+- Downloads return `x-bookorbit-file-hash` so the client can record the hash without re-hashing.
+
+Every plugin POST body extends `PluginDeviceDto`:
+
+```json
+{ "deviceId": "A-Za-z0-9_- up to 100 chars", "deviceModel": "≤100 chars", "pluginVersion": "≤20 chars", "deviceTime": "YYYY-MM-DD HH:MM:SS (optional)" }
+```
+
+Margin should send a stable random `deviceId` (generated once, kept in settings), `deviceModel` = the Boox model string, and `pluginVersion` = something like `margin-<n>` (≤20 chars) **[GUESS: the server doesn't seem to validate `pluginVersion` against the official plugin's versions for sync routes, but `/koreader/plugin/version` uses it for update prompts. Check that a non-semver value doesn't break anything]**.
+
+Timestamps inside KOReader payloads are **device-local** `YYYY-MM-DD HH:MM:SS` strings (KOReader's own format), not ISO 8601.
+
+---
+
+## 3. Endpoints by feature
+
+All paths are relative to `<server>/api/v1`. "KO auth" means the `x-auth-user` / `x-auth-key` headers; "Key auth" means the API key.
+
+### 3.1 Account and setup
+
+| Method + path | Auth | Purpose |
+| --- | --- | --- |
+| `GET /health` | none | Reachability check before asking for credentials |
+| `GET /auth/me` | Key | Returns `AuthUser {id, username, name, permissions[], authenticationMethod: "api_key", ...}`. Show `name` on success. Check `permissions` includes `koreader_sync` and `book_request_access`. |
+| `GET /app-info` | Key **[VERIFY: may be public]** | Server version, for diagnostics and capability gating |
+| `GET/POST/PATCH /koreader/credentials` | Key (needs `koreader_sync`) | Option A provisioning. Body: `{username (3–100), password (6–128), readAloudDelivery?}`; `PATCH` also takes `syncEnabled`, `hideAudioOnlyBooks`. `GET` returns `{username, syncEnabled, hideAudioOnlyBooks, createdAt}` (never the password). |
+| `GET /koreader/users/auth` | KO | kosync-compatible login check; `200` if the KOReader credential works |
+
+### 3.2 Catalogue (Library, Home, Book details)
+
+All KO auth, under `/koreader/plugin/catalog`. Responses carry `Cache-Control: private, max-age=30` unless noted.
+
+| Method + path | Notes |
+| --- | --- |
+| `GET /root` | Top-level entries (`KoreaderCatalogEntry[]`): libraries, collections, smart-scopes, authors, series, search, recent, all-books, continue-reading |
+| `GET /dashboard` | Home data: continue reading, recently added, counts, optional sections (`no-store` for `/dashboard/discover` and `/dashboard/sections/:type`) |
+| `GET /sections/:section` | Paged list of entries for a section (`page`, `offset`, `size`, `q`, `sort=name|name_desc|books`, `filter=reading|finished`) |
+| `GET /books` | Paged books (`KoreaderCatalogPage<KoreaderCatalogBookListItem>`). Query: `page`, `offset`, `size` (default 20), `sort=title|author|published|recently_added|recently_updated|recently_read|series`, `order=asc|desc`, `q`, `readStatus=unread|reading|finished`, `format`, `ids[]`, `libraryId`, `collectionId`, `smartScopeId`, `author`, `series`, `seriesId`, `buckets` |
+| `POST /books/query` | Same as `GET /books` with `excludeIds[]` in the body (`no-store`). Capability `catalogBooksQuery`. |
+| `GET /books/:bookId?deviceId=&variant=` | `KoreaderCatalogBookDetail`: description, series, collections, `progress {fileId, percentage, koreaderProgress, updatedAt}`, `files[] {id, format, sizeBytes, downloadUrl, devicePath, fileHash, downloadVariant}`, related sections |
+| `GET /books/:bookId/thumbnail` | Cover image; supports `If-None-Match` and returns `ETag` |
+| `GET /authors/:authorId/photo` | Same, for author photos |
+| `PUT /books/:bookId/read-status` | `{status: unread|want_to_read|reading|on_hold|read|abandoned}` → `{readStatus}` ("mark finished" = `read`) |
+| `PUT /books/:bookId/rating` | `{rating: 1–5 | null}` → `{rating}` |
+| `GET /manifest` | Bulk enumeration for sync-everything: `cursor`, `size` (default 100), `deviceId`, `variant`, plus the same filters as `/books`. Returns `{items: [{id, title, authors, files[] {id, format, sizeBytes, contentVersion, fileHash, downloadUrl, devicePath}}], hasNext, nextCursor, manifestVersion, restartRequired}`. Capability `catalogBulkManifest`. |
+
+Book list item: `{id, title, authors[], seriesId, seriesName, seriesIndex, progressPercentage, lastReadAt, readStatus, formats[], hasCover, thumbnailUrl, detailUrl, addedAt, updatedAt, finishedOn?}`.
+
+### 3.3 Delivery (downloads)
+
+| Method + path | Auth | Notes |
+| --- | --- | --- |
+| `GET /koreader/plugin/catalog/files/:fileId/download?variant=&selection=` | KO | The file bytes. Response headers: `x-bookorbit-file-hash` (partial MD5 of the served artifact), `x-bookorbit-artifact`. `variant` is `original` or `audioless_epub` (EPUBs with read-aloud media overlays can be served without audio). Use `files[].sizeBytes` for the connectivity policy's 10 MB Wi-Fi-only threshold. |
+| `GET/PUT /koreader/plugin/delivery-settings/:deviceId` | KO | Per-device default for `readAloudDelivery` (`original` / `audioless_epub`, or the credential default). Capability `readAloudDeliverySettings`. |
+
+`files[].devicePath` is the server's suggested relative path on the device, built from the user's file-naming pattern (`GET/PUT /koreader/file-naming-pattern`, per-device override under `/koreader/devices/:deviceId/file-naming-pattern`). Margin can ignore it and use its own layout, but then it has to keep a `bookId ↔ local path ↔ partial MD5` map itself.
+
+**"Fulfilled requests download automatically":** a fulfilled request has `status: "available"` and `matchedBookId` / `targetBookId` set (§3.8). Margin fetches `GET /koreader/plugin/catalog/books/:matchedBookId` and downloads the first readable file. **[GUESS: whether `matchedBookId` or `targetBookId` is the right field after import; read both, prefer `matchedBookId`.]**
+
+**library-sync's approach, for reference:** it walks OPDS (`/api/v1/opds`, `/opds/libraries`, `/opds/collections`, `/opds/smart-scopes`) with HTTP Basic using a separate OPDS user, and uses `POST /api/v1/books/query` with a session JWT from `POST /api/v1/auth/login` for richer metadata. Margin doesn't need OPDS: the KOReader catalogue + manifest cover the same ground with the credential we already have. Behaviours worth porting from library-sync: duplicate detection before download, a manifest-based "don't re-download what's on disk" check, and optional mirror mode (move removed books to a local trash, never delete outright).
+
+### 3.4 Progress
+
+Two layers; the plugin uses both.
+
+**kosync-compatible (snake_case), one book at a time:**
+
+| Method + path | Body / response |
+| --- | --- |
+| `GET /koreader/syncs/progress/:partialMd5` | `{document, percentage (0–1), progress (xpointer or page string, may be null if positions are incompatible), device, device_id, device_name?, timestamp}`, or empty/404 if unknown |
+| `PUT /koreader/syncs/progress` | `{document, percentage, progress, device, device_id, timestamp}` |
+
+**Plugin bulk push (camelCase):**
+
+| Method + path | Body / response |
+| --- | --- |
+| `POST /koreader/plugin/progress` | `{...device, items: [{hash, percentage (0–1), progress? (≤4000), timestamp? (unix s)}] (1–100)}` → `{results: [{hash, accepted}], unmatched[]}` |
+
+Conflict handling (from the plugin): on book open, `GET` the server's progress; if it's newer and from another device, prompt "Jump / Stay" (Definition of Done #6). The server can also send a **reset** (percentage 0, empty progress) when someone reset reading state on the web; treat it as authoritative. The plugin pushes every N page turns (default 3, debounced, skipped offline), and on close and suspend.
+
+### 3.5 Highlights and notes
+
+The plugin uses a two-phase **exchange** protocol. A plain upload also exists.
+
+**Annotation shape (`KoreaderAnnotationDto`)**:
+
+```json
+{ "datetime": "YYYY-MM-DD HH:MM:SS", "datetimeUpdated": "…?", "drawer": "lighten|underscore|strikeout|invert",
+  "color": "≤30 chars?", "text": "≤10000?", "note": "≤5000?", "chapter": "≤500?", "pageno": 0,
+  "posFormat": "xpointer|pdf", "pos0": "≤4000", "pos1": "≤4000?" }
+```
+
+An annotation's identity key is `md5(datetime .. "|" .. pos0)` (`BookOrbitAnnotations.buildKey`).
+
+| Method + path | Purpose |
+| --- | --- |
+| `POST /koreader/plugin/annotations` | Simple upsert: `{...device, books: [{hash, annotations[] (≥1)}] (1–20)}` |
+| `POST /koreader/plugin/annotations/pending` | `{...device, hashes[] (≤500)}` → `{pending: [hash]}`: books with server-side changes waiting for this device. Capability `annotationPendingBooks`. |
+| `POST /koreader/plugin/annotations/exchange` | `{...device, books: [{hash, keys: [{k, dt}] (≤5000), keysComplete, sidecarState?, changes: KoreaderAnnotationDto[] (≤50)}] (1–20)}` → `{results: [{hash, bookId, applied, toApply: {add[], edit[], delete[]}, more, skippedNoPosition}], unmatched[], positionIncompatible[]}`. `keys` is the device's full key list so the server can detect deletions; `changes` are device-side adds and edits. |
+| `POST /koreader/plugin/annotations/exchange-ack` | After applying `toApply` locally: `{...device, books: [{hash, applied: [{serverId, version, status: applied|failed, verified?, corrected?, pos0?, pos1?, pageno?, datetimeUpdated?}], deleted: [{serverId, status}]}]}` → `{results: [{hash, acked}], unmatched[]}` |
+
+`toApply.add[]` entries carry `{serverId, version, datetime, datetimeUpdated, drawer, color, text, note, chapter, posFormat, pos0, pos1, pageno}`: highlights made on the web or iOS, already converted to KOReader positions by the server. Loop while `more` is true.
+
+Bookmarks (dog-ears) use a parallel protocol: `POST /koreader/plugin/bookmarks/exchange` and `/bookmarks/exchange-ack`. Capability `bookmarkSync`. Payload shape in `koreader-bookmark-exchange.dto.ts`; same pattern.
+
+### 3.6 Reading sessions (statistics)
+
+BookOrbit builds reading sessions server-side from KOReader's **per-page time events**; the client doesn't create sessions.
+
+| Method + path | Body / response |
+| --- | --- |
+| `POST /koreader/plugin/page-stats` | `{...device, books: [{hash, bookFileId?, events: [{page, startTime (unix s), durationSeconds (0–86400), totalPages}] (≥1)}] (1–50)}` → `{results: [{hash, accepted, duplicates, watermark}], unmatched[]}` |
+| `POST /koreader/plugin/sweeps` | End-of-full-sync marker: `{...device, booksMatched, pageStatsUploaded, annotationsUpserted}` → `{ok, lastSweepAt, libraryVersion}` |
+
+The events are exactly the rows of KOReader's statistics plugin `page_stat_data` table. Margin keeps KOReader's statistics module, so it uploads rows after the last acknowledged `watermark`, in batches of 500 events like the plugin. Re-sends are deduplicated server-side. "Progress-only kosync requests do not create reading-time sessions."
+
+### 3.7 Status, rating, review
+
+| Method + path | Body / response |
+| --- | --- |
+| `POST /koreader/plugin/book-states` | `{...device, books: [{hash, status?: reading|complete|abandoned, statusModified?: YYYY-MM-DD, rating?: 1–5|null, ratingCleared?, reviewNote?, reviewCleared?, reviewModified?}] (1–200)}` → per-book `{statusApplied, status, statusSet, statusUpdatedAt, ratingApplied, rating, ...}` |
+
+Conflicts use calendar dates; a same-day tie keeps the server's value.
+
+### 3.8 Requests
+
+All Key auth. Controller `book-requests` requires permission `book_request_access`. **Out of scope by policy:** everything under `/admin/book-requests` and `/book-request-fulfilment` (release search, indexers, grabbing). Margin only files requests and shows their status; fulfilment is configured server-side.
+
+**Search (step 1: find a book to request):**
+
+`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex, genres[], coverUrl, sourceUrl`. **[VERIFY: no `@RequirePermission` on the controller, so any authenticated key should work; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
+
+**Check availability before offering "Request":**
+
+`POST /book-requests/availability` with `{items: [{title, author?, isbn13?, mediaKind, providerKey?, providerId?}]}` → per item `{ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. If `ownedBookId` is set, show "In your library" instead of "Request".
+
+**Submit:**
+
+`POST /book-requests`:
+
+```json
+{ "mediaKind": "ebook", "title": "…", "subtitle": "…?", "authors": ["…"], "seriesName": "…?", "seriesIndex": 1,
+  "isbn10": "…?", "isbn13": "…?", "publishedYear": 2020, "language": "en", "coverUrl": "https://…",
+  "providerKey": "…", "providerId": "…",
+  "metadataSources": [{"providerKey": "…", "providerId": "…", "providerLabel": "…", "isbn10": null, "isbn13": "…"}],
+  "preferredFormats": ["epub"], "note": "≤2000?" }
+```
+
+→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId` or `selfServe` (they need extra permissions).
+
+**List and status (the Requests screen):**
+
+- `GET /book-requests?page=&limit=&status=&mediaKind=&sortBy=createdAt&sortDir=desc&includeDismissed=false` → `{items: BookRequestItem[], total}`
+- `GET /book-requests/:id` → `BookRequestItem`
+- `GET /book-requests/summary` → `{pending, active, mine, mineTotal, allTotal}`
+- `POST /book-requests/:id/cancel` `{deleteFiles: false}`, `POST /book-requests/:id/dismiss`, `DELETE /book-requests/:id/subscription` (leave someone else's request)
+
+`BookRequestItem` (relevant fields): `id, title, authors[], coverUrl, mediaKind, status, statusReason, failureCode, decisionNote, decidedAt, matchedBookId, targetBookId, download {…} | null, createdAt, updatedAt`.
+
+**Status mapping to the four states in CLAUDE.md:**
+
+| BookOrbit `status` | Margin label |
+| --- | --- |
+| `pending` | Pending |
+| `approved`, `searching`, `grabbed`, `downloading`, `importing`, `needs_review` | Approved (show "Getting it…" with `statusReason` if present) |
+| `available` | Fulfilled → auto-download via `matchedBookId` |
+| `rejected` | Declined (show `decisionNote`) |
+| `cancelled`, `failed` | Declined / Failed (show `statusReason`) |
+
+**Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[GUESS: there's no `updatedSince` filter in `ListBookRequestsDto`; poll page 1 sorted by `createdAt desc` and compare `updatedAt` locally.]**
+
+**Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows the same four states and offers the same "In your library" short-circuit.
+
+### 3.9 Capabilities and versioning
+
+`GET /koreader/plugin/version` (KO auth, headers `x-bookorbit-device-id`, `x-bookorbit-plugin-version`) → `{pluginVersion, serverVersion, capabilities[]}`. Capabilities in `v3.13.0`: `catalogBulkManifest, catalogDashboardSections, bookmarkSync, readAloudDeliveryVariants, readAloudDeliverySettings, catalogListsV2, catalogPublishedSort, sidecarState, annotationPendingBooks, catalogBooksQuery`. Margin should refuse to sync, with a clear "Update BookOrbit" message, if the core ones it relies on are missing. `GET /koreader/plugin/package` serves the official plugin zip; Margin ignores it.
+
+---
+
+## 4. Sync order (from the plugin's coordinator)
+
+The plugin serialises sync jobs with priorities lifecycle (300) > manual (200) > auto (100), coalesces jobs of the same family, and persists an outbox so interrupted work resumes. Order:
+
+- **Book open:** `GET syncs/progress/:hash` → prompt if newer → `annotations/pending` for this hash → `annotations/exchange` (+ ack).
+- **Every N page turns:** `POST plugin/progress` (single item).
+- **Book close / suspend:** progress, `annotations/exchange`, `book-states`, `page-stats` for this book, all from in-memory state.
+- **Manual "Sync now" (sweep):** `match-check` for all local hashes → `page-stats` (batches of 500 events) → `annotations/exchange` → `book-states` → `plugin/progress` → `sweeps`.
+
+This lines up with CLAUDE.md §8. Margin adds request polling and catalogue refresh to the wake / 30-minute triggers.
+
+---
+
+## 5. Open questions and guesses, in one list
+
+1. **Credential model** (§1). Option A needs the API key to have write access plus `koreader_sync`. Does Prannoy already have KOReader sync credentials in use elsewhere?
+2. Whether a non-official `pluginVersion` string is accepted everywhere (§2).
+3. `matchedBookId` vs `targetBookId` after a request is imported (§3.3).
+4. No `updatedSince` on the request list, so polling compares locally (§3.8).
+5. Metadata search is SSE only; Margin needs an SSE reader in Lua (§3.8).
+6. Exact `/app-info` auth and response shape (§3.1).
+7. Whether Prannoy's server runs `v3.13.0` or something older. Capability names and some DTO fields above are from `master` at `652e5ce`.
+8. What Prannoy's earlier plugin did that these two don't. Once it's on GitHub, diff it against this document.
