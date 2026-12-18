@@ -1,0 +1,237 @@
+-- luacheck: std +busted
+local Build = require("helpers/build")
+local FakeTransport = require("helpers/fake_transport")
+local Requests = require("apps/margin/bookorbit/requests")
+
+local function sse(events)
+    local parts = {}
+    for index, event in ipairs(events) do
+        if event.event then table.insert(parts, "event: " .. event.event .. "\n") end
+        table.insert(parts, "id: " .. index .. "\ndata: " .. event.data .. "\n\n")
+    end
+    return table.concat(parts)
+end
+
+describe("Margin BookOrbit requests", function()
+    local fake, svc, env, items
+
+    before_each(function()
+        fake = FakeTransport.new()
+        Build.withCapabilities(fake)
+        items = {}
+        fake:on("GET", "/api/v1/metadata%-fetch/providers", function()
+            return { status = 200, body = { { key = "openlibrary", label = "Open Library" }, { key = "google", label = "Google Books" } } }
+        end)
+        fake:on("GET", "/api/v1/book%-requests", function(req)
+            return { status = 200, body = { items = items, total = #items, query = req.query } }
+        end)
+        svc, env = Build.service({ transport = fake })
+    end)
+
+    it("maps BookOrbit statuses to Margin's four states", function()
+        assert.are.equal("pending", Requests.label("pending"))
+        for _, status in ipairs({ "approved", "searching", "grabbed", "downloading", "importing", "needs_review" }) do
+            assert.are.equal("approved", Requests.label(status))
+        end
+        assert.are.equal("fulfilled", Requests.label("available"))
+        for _, status in ipairs({ "rejected", "cancelled", "failed" }) do
+            assert.are.equal("declined", Requests.label(status))
+        end
+        assert.are.equal(12, Requests.fulfilledBookId({ status = "available", matchedBookId = 12, targetBookId = 3 }))
+        assert.are.equal(3, Requests.fulfilledBookId({ status = "available", targetBookId = 3 }))
+        assert.is_nil(Requests.fulfilledBookId({ status = "approved", matchedBookId = 12 }))
+    end)
+
+    it("streams metadata search results over SSE with the API key", function()
+        local body = sse({
+            { data = '{"provider":"openlibrary","providerId":"OL1","title":"Dune","authors":["Frank Herbert"]}' },
+            { event = "provider-status", data = '{"provider":"google","outcome":"timeout"}' },
+            { data = '{"provider":"openlibrary","providerId":"OL1","title":"Dune"}' },
+            { data = '{"provider":"google","providerId":"g1","title":"Dune Messiah"}' },
+        })
+        local chunks = {}
+        for index = 1, #body, 7 do table.insert(chunks, body:sub(index, index + 6)) end
+        fake:on("GET", "/api/v1/metadata%-fetch/stream", function()
+            return { status = 200, headers = { ["content-type"] = "text/event-stream" }, chunks = chunks }
+        end)
+        local seen = {}
+        local result = assert(svc.requests:search({ title = "Dune" }, { on_candidate = function(c) table.insert(seen, c.title) end }))
+        assert.is_true(result.complete)
+        assert.are.equal(2, #result.candidates)
+        assert.are.same({ "Dune", "Dune Messiah" }, seen)
+        assert.are.equal("timeout", result.providers[1].outcome)
+        local req = fake:last("GET", "/api/v1/metadata%-fetch/stream")
+        assert.are.equal("Dune", req.query.title)
+        assert.are.equal("ebook", req.query.mediaKind)
+        assert.are.equal("20", req.query.resultsPerProvider)
+        assert.are.equal("text/event-stream", req.headers.accept)
+        assert.truthy(req.headers.authorization)
+    end)
+
+    it("lets the caller stop a search early and keeps partial results on a timeout", function()
+        fake:on("GET", "/api/v1/metadata%-fetch/stream", function()
+            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' },
+                { data = '{"provider":"a","providerId":"2","title":"B"}' } }) } }
+        end)
+        local result = assert(svc.requests:search({ author = "X" }, { on_candidate = function() return false end }))
+        assert.is_true(result.stopped)
+        assert.are.equal(1, #result.candidates)
+
+        fake:replace("GET", "/api/v1/metadata%-fetch/stream", function()
+            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }) }, cut = true }
+        end)
+        local _, err = svc.requests:search({ title = "A" })
+        assert.are.equal("network", err.kind)
+
+        local clock_hits = 0
+        fake:replace("GET", "/api/v1/metadata%-fetch/stream", function()
+            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }), ": keepalive\n" } }
+        end)
+        local real_monotonic = env.clock.monotonic
+        env.clock.monotonic = function()
+            clock_hits = clock_hits + 1
+            return env.clock.t + (clock_hits > 2 and 1000 or 0)
+        end
+        result = assert(svc.requests:search({ title = "A" }))
+        env.clock.monotonic = real_monotonic
+        assert.is_true(result.timed_out)
+        assert.are.equal(1, #result.candidates)
+        assert.is_nil(svc.requests:search({ title = "  " }))
+    end)
+
+    it("checks availability and builds the request like the web form", function()
+        fake:on("POST", "/api/v1/book%-requests/availability", function(req)
+            return { status = 200, body = { { ownedBookId = req.body.items[1].isbn13 == "9780441013593" and 77 or nil,
+                existingRequestId = nil, alreadySubscribed = false } } }
+        end)
+        local candidate = { provider = "openlibrary", providerId = "OL1", title = "Dune", authors = { "Frank Herbert" },
+            isbn13 = "9780441013593", coverUrl = "https://covers.example/1.jpg", seriesIndex = 1.5, publishedYear = 1965 }
+        local found = assert(svc.requests:candidateAvailability(candidate))
+        assert.are.equal(77, found.ownedBookId)
+        assert.are.equal("ebook", fake:last("POST").body.items[1].mediaKind)
+
+        local body = Requests.buildSubmission(candidate, {
+            provider_labels = { openlibrary = "Open Library" },
+            others = { candidate, { provider = "google", providerId = "g1", isbn13 = "9780441013593" } },
+        })
+        assert.are.equal("ebook", body.mediaKind)
+        assert.are.equal(2, #body.metadataSources)
+        assert.are.equal("Open Library", body.metadataSources[1].providerLabel)
+        assert.are.equal("google", body.metadataSources[2].providerLabel)
+        assert.is_nil(body.seriesIndex) -- the server wants an integer
+        assert.is_nil(body.selfServe)
+        assert.is_nil(body.userId)
+        assert.are.same({ "epub" }, body.preferredFormats)
+    end)
+
+    it("submits a request and remembers it", function()
+        fake:on("POST", "/api/v1/book%-requests", function(req)
+            return { status = 201, body = { request = { id = 5, title = req.body.title, status = "pending", updatedAt = "t1" }, subscribed = false } }
+        end)
+        local result = assert(svc.requests:submit({ provider = "openlibrary", providerId = "OL1", title = "Dune" }, { note = "please" }))
+        assert.are.equal("pending", result.request.margin_state)
+        assert.are.equal("please", fake:last("POST", "/api/v1/book%-requests").body.note)
+        assert.are.equal("Open Library", fake:last("POST", "/api/v1/book%-requests").body.metadataSources[1].providerLabel)
+        assert.are.equal("pending", svc.requests:known()["5"].status)
+    end)
+
+    it("queues a request while offline and replays it once, idempotently", function()
+        local created = 0
+        fake:on("POST", "/api/v1/book%-requests", function()
+            created = created + 1
+            return { status = 201, body = { request = { id = 6, title = "Dune", status = "pending" }, subscribed = false } }
+        end)
+        local exists = false
+        fake:on("POST", "/api/v1/book%-requests/availability", function()
+            return { status = 200, body = { { existingRequestId = exists and 6 or nil, alreadySubscribed = exists } } }
+        end)
+        local candidate = { provider = "openlibrary", providerId = "OL1", title = "Dune" }
+        fake:setOffline(true)
+        local queued = assert(svc.requests:submit(candidate, { queue_if_offline = true, provider_labels = {} }))
+        assert.is_true(queued.queued)
+        fake:setOffline(false)
+        local report = svc.outbox:drain()
+        assert.are.equal(1, report.sent)
+        assert.are.equal(1, created)
+
+        -- Queued again, but the request now exists: dropped, not duplicated.
+        fake:setOffline(true)
+        svc.requests:submit(candidate, { queue_if_offline = true, provider_labels = {} })
+        fake:setOffline(false)
+        exists = true
+        report = svc.outbox:drain()
+        assert.are.equal(1, report.dropped)
+        assert.are.equal(1, created)
+    end)
+
+    it("lists, gets, cancels, dismisses and leaves requests", function()
+        items = { { id = 1, status = "searching" } }
+        fake:on("GET", "/api/v1/book%-requests/(%d+)", function(_, id) return { status = 200, body = { id = tonumber(id), status = "rejected", decisionNote = "no" } } end)
+        fake:on("GET", "/api/v1/book%-requests/summary", function() return { status = 200, body = { pending = 1, active = 2 } } end)
+        fake:on("POST", "/api/v1/book%-requests/(%d+)/cancel", function(req, id) return { status = 200, body = { id = tonumber(id), status = "cancelled", echo = req.body } } end)
+        fake:on("POST", "/api/v1/book%-requests/(%d+)/dismiss", function() return { status = 200, body = { ok = true } } end)
+        fake:on("DELETE", "/api/v1/book%-requests/(%d+)/subscription", function() return { status = 204 } end)
+        local page = assert(svc.requests:list())
+        assert.are.equal("approved", page.items[1].margin_state)
+        assert.are.equal("createdAt", page.query.sortBy)
+        assert.are.equal("declined", svc.requests:get(3).margin_state)
+        assert.are.equal(2, svc.requests:summary().active)
+        local cancelled = assert(svc.requests:cancel(3))
+        assert.is_false(cancelled.echo.deleteFiles)
+        assert(svc.requests:dismiss(3))
+        assert(svc.requests:leave(3))
+    end)
+
+    it("detects newly fulfilled requests, but not ones fulfilled before setup", function()
+        items = {
+            { id = 1, status = "available", matchedBookId = 10, updatedAt = "a" },
+            { id = 2, status = "approved", updatedAt = "a" },
+        }
+        local first = assert(svc.requests:poll())
+        assert.are.equal(0, #first.fulfilled)
+        assert.are.equal(2, #first.changed)
+
+        items[2] = { id = 2, status = "available", matchedBookId = 20, updatedAt = "b" }
+        local second = assert(svc.requests:poll())
+        assert.are.equal(1, #second.fulfilled)
+        assert.are.equal(20, second.fulfilled[1].fulfilled_book_id)
+        assert.are.equal(1, #second.changed)
+
+        svc.requests:markHandled(2)
+        assert.are.equal(0, #assert(svc.requests:poll()).fulfilled)
+    end)
+
+    it("downloads fulfilled books through delivery and marks them handled", function()
+        items = {}
+        assert(svc.requests:poll())
+        items = { { id = 3, status = "available", matchedBookId = 30, updatedAt = "c" } }
+        local downloaded = {}
+        svc.ctx.delivery.downloadBook = function(_, book_id)
+            table.insert(downloaded, book_id)
+            return { path = "/x", book_id = book_id }
+        end
+        local result = assert(svc.requests:pollAndDeliver())
+        assert.are.same({ 30 }, downloaded)
+        assert.truthy(result.downloads[1].result)
+        assert.is_true(svc.requests:known()["3"].handled)
+    end)
+
+    it("never calls admin, fulfilment, release or indexer routes", function()
+        items = { { id = 1, status = "available", matchedBookId = 1 } }
+        svc.ctx.delivery.downloadBook = function() return { path = "/x" } end
+        fake:on("POST", "/api/v1/book%-requests", function() return { status = 201, body = { request = { id = 9 } } } end)
+        fake:on("POST", "/api/v1/book%-requests/availability", function() return { status = 200, body = { {} } } end)
+        fake:on("GET", "/api/v1/metadata%-fetch/stream", function() return { status = 200, chunks = {} } end)
+        svc.requests:search({ title = "x" })
+        svc.requests:submit({ provider = "a", providerId = "1", title = "x" })
+        svc.requests:poll()
+        svc.requests:pollAndDeliver()
+        for _, req in ipairs(fake.requests) do
+            assert.is_nil(req.path:find("/admin/", 1, true))
+            assert.is_nil(req.path:find("fulfil", 1, true))
+            assert.is_nil(req.path:find("release", 1, true))
+            assert.is_nil(req.path:find("indexer", 1, true))
+            assert.is_nil(req.path:find("grab", 1, true))
+        end
+    end)
+end)
