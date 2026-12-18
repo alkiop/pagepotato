@@ -1,6 +1,6 @@
 # BookOrbit API, as Margin will use it
 
-Status: **M0 draft**, written without access to a running server. Everything here comes from reading source code. Items marked **[GUESS]** are inferences that need checking against the real server; items marked **[VERIFY]** are read from source but depend on how Prannoy's server is configured.
+Status: **M1 revision**, still written without access to a running server: everything comes from reading source code (BookOrbit 3.13.x) and is exercised only against Margin's mock server (`tools/margin/mock-bookorbit/`). Items marked **[CHECKED]** were settled from source in M1; the remaining **[VERIFY]** items depend on how the real server is configured and are covered by `docs/m1-device-test.md`.
 
 ## Sources
 
@@ -44,7 +44,7 @@ Setup validates both: `GET /api/v1/auth/me` with the key (shows the user's name)
 
 Catch: **each user has at most one KOReader credential** (`createCredentials` throws `409 KOReader credentials already exist`). If Prannoy already uses KOReader sync credentials on another device, Margin must either (a) ask for that existing username and password once, or (b) `PATCH` a new password, which **logs out every other KOReader device**. The setup wizard needs to ask which.
 
-API key scope needed for Option A: **Read and write** access, plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[VERIFY: the catalogue file download is under the KOReader guard, so the API key's permissions probably don't matter there; the KOReader user's own permissions do]**.
+API key scope needed for Option A: **Read and write** access, plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[CHECKED: the catalogue file download is under the KOReader guard (sync login), so the API key's `download` permission does not matter there; the KOReader user's own permissions do]**.
 
 **Option B:** ask for both credentials in setup (API key, then KOReader username and password). Simpler server-side, worse first-run experience.
 
@@ -78,7 +78,7 @@ Every plugin POST body extends `PluginDeviceDto`:
 { "deviceId": "A-Za-z0-9_- up to 100 chars", "deviceModel": "≤100 chars", "pluginVersion": "≤20 chars", "deviceTime": "YYYY-MM-DD HH:MM:SS (optional)" }
 ```
 
-Margin should send a stable random `deviceId` (generated once, kept in settings), `deviceModel` = the Boox model string, and `pluginVersion` = something like `margin-<n>` (≤20 chars) **[GUESS: the server doesn't seem to validate `pluginVersion` against the official plugin's versions for sync routes, but `/koreader/plugin/version` uses it for update prompts. Check that a non-semver value doesn't break anything]**.
+Margin should send a stable random `deviceId` (generated once, kept in settings), `deviceModel` = the Boox model string, and `pluginVersion` = something like `margin-<n>` (≤20 chars) **[CHECKED: `pluginVersion` is only used by `GET /koreader/plugin/version`'s self-update gate (`koreader-package.service.ts`): a version below the minimum, or an unparseable one, makes the server answer `pluginVersion: "unknown"`. Margin ignores that field and reads `capabilities`, which are unaffected. Sync routes don't look at it.]**.
 
 Timestamps inside KOReader payloads are **device-local** `YYYY-MM-DD HH:MM:SS` strings (KOReader's own format), not ISO 8601.
 
@@ -94,7 +94,7 @@ All paths are relative to `<server>/api/v1`. "KO auth" means the `x-auth-user` /
 | --- | --- | --- |
 | `GET /health` | none | Reachability check before asking for credentials |
 | `GET /auth/me` | Key | Returns `AuthUser {id, username, name, permissions[], authenticationMethod: "api_key", ...}`. Show `name` on success. Check `permissions` includes `koreader_sync` and `book_request_access`. |
-| `GET /app-info` | Key **[VERIFY: may be public]** | Server version, for diagnostics and capability gating |
+| `GET /app-info` | Key **[CHECKED: no `@Public`, so it needs auth; Margin doesn't call it]** | Server version, for diagnostics and capability gating |
 | `GET/POST/PATCH /koreader/credentials` | Key (needs `koreader_sync`) | Option A provisioning. Body: `{username (3–100), password (6–128), readAloudDelivery?}`; `PATCH` also takes `syncEnabled`, `hideAudioOnlyBooks`. `GET` returns `{username, syncEnabled, hideAudioOnlyBooks, createdAt}` (never the password). |
 | `GET /koreader/users/auth` | KO | kosync-compatible login check; `200` if the KOReader credential works |
 
@@ -127,7 +127,7 @@ Book list item: `{id, title, authors[], seriesId, seriesName, seriesIndex, progr
 
 `files[].devicePath` is the server's suggested relative path on the device, built from the user's file-naming pattern (`GET/PUT /koreader/file-naming-pattern`, per-device override under `/koreader/devices/:deviceId/file-naming-pattern`). Margin can ignore it and use its own layout, but then it has to keep a `bookId ↔ local path ↔ partial MD5` map itself.
 
-**"Fulfilled requests download automatically":** a fulfilled request has `status: "available"` and `matchedBookId` / `targetBookId` set (§3.8). Margin fetches `GET /koreader/plugin/catalog/books/:matchedBookId` and downloads the first readable file. **[GUESS: whether `matchedBookId` or `targetBookId` is the right field after import; read both, prefer `matchedBookId`.]**
+**"Fulfilled requests download automatically":** a fulfilled request has `status: "available"` and `matchedBookId` / `targetBookId` set (§3.8). Margin fetches `GET /koreader/plugin/catalog/books/:matchedBookId` and downloads the first readable file. **[CHECKED: every fulfilment path sets `matchedBookId` (the dashboard's "arrived" shelf reads it); `targetBookId` is only the book a new medium joins. Margin prefers `matchedBookId` and falls back to `targetBookId`.]**
 
 **library-sync's approach, for reference:** it walks OPDS (`/api/v1/opds`, `/opds/libraries`, `/opds/collections`, `/opds/smart-scopes`) with HTTP Basic using a separate OPDS user, and uses `POST /api/v1/books/query` with a session JWT from `POST /api/v1/auth/login` for richer metadata. Margin doesn't need OPDS: the KOReader catalogue + manifest cover the same ground with the credential we already have. Behaviours worth porting from library-sync: duplicate detection before download, a manifest-based "don't re-download what's on disk" check, and optional mirror mode (move removed books to a local trash, never delete outright).
 
@@ -200,7 +200,7 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 
 **Search (step 1: find a book to request):**
 
-`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex, genres[], coverUrl, sourceUrl`. **[VERIFY: no `@RequirePermission` on the controller, so any authenticated key should work; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
+`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex, genres[], coverUrl, sourceUrl`. **[CHECKED: `metadata-fetch.controller.ts` puts no `@RequirePermission` on `stream` and `providers` (only `providers/runtime` has one), so any authenticated key works; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
 
 **Check availability before offering "Request":**
 
@@ -239,7 +239,7 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 | `rejected` | Declined (show `decisionNote`) |
 | `cancelled`, `failed` | Declined / Failed (show `statusReason`) |
 
-**Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[GUESS: there's no `updatedSince` filter in `ListBookRequestsDto`; poll page 1 sorted by `createdAt desc` and compare `updatedAt` locally.]**
+**Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[CHECKED: there is no `updatedSince` filter in `ListBookRequestsDto`; Margin polls page 1 sorted by `createdAt desc` and compares `status`/`updatedAt` with the last poll (`requests.lua`).]**
 
 **Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows the same four states and offers the same "In your library" short-circuit.
 
