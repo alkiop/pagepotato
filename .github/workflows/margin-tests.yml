@@ -1,0 +1,40 @@
+# Margin: BookOrbit service specs (busted under LuaJIT) and the mock-server
+# integration specs. Separate from upstream's workflows so rebases stay clean.
+name: Margin tests
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches:
+      - "**"
+    tags-ignore:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  specs:
+    name: Unit and mock-server specs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      # Only base/ffi/sha2.lua is needed (md5), not a full base build.
+      - name: Fetch koreader-base
+        run: git submodule update --init --depth 1 -- base
+      - name: Install test tools
+        run: sudo apt-get update && sudo apt-get install -y luajit lua-busted lua-cjson lua-socket lua-check python3
+      - name: Lint
+        run: luacheck --config .luacheckrc frontend/apps/margin tools/margin/spec
+      - name: Unit specs
+        run: tools/margin/run-tests.sh unit
+      - name: Integration specs (mock BookOrbit)
+        run: tools/margin/run-tests.sh integration
