@@ -216,6 +216,7 @@ function Sync:sweep(opts)
             if match then
                 report.counts.books_matched = report.counts.books_matched + 1
                 local snap = local_books.snapshot(info.hash) or {}
+                local errors_before = #report.errors
                 if snap.read_events then
                     local stats, err = ctx.stats:upload({ hash = info.hash, read_events = snap.read_events, book_file_id = match.bookFileId })
                     if stats then report.counts.page_stats = report.counts.page_stats + stats.uploaded
@@ -242,7 +243,8 @@ function Sync:sweep(opts)
                         progress = position.progress, timestamp = position.timestamp,
                     })
                 end
-                book.needs_sync = nil
+                -- A book whose stats or highlights failed stays marked for the next sweep.
+                book.needs_sync = #report.errors > errors_before or nil
             end
         end
         if #state_items > 0 then

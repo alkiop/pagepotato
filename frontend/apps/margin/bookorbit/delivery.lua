@@ -341,7 +341,6 @@ function Delivery:download(spec)
         self:setResumeState(file.id, nil)
         return nil, Errors.new("hash_mismatch", { message = "downloaded file does not match the server's hash" })
     end
-    fs:remove(dest)
     local renamed, rename_err = fs:rename(part, dest)
     if not renamed then
         return nil, Errors.new("io", { message = tostring(rename_err) })

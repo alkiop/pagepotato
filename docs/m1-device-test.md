@@ -1,6 +1,6 @@
 # M1 device test (optional, off by default)
 
-Checks Margin's BookOrbit service against your real server from the Boox. It does nothing unless you create the files below. It downloads one book, pushes that book's *current* server position back unchanged (or 0% if the book has no position yet), and lists requests. It never files a request and never changes your KOReader sync account. Needs the M1 APK (or any build containing `frontend/apps/margin/`), which installs as stock KOReader plus these modules.
+Checks Margin's BookOrbit service against your real server from the Boox. It does nothing unless you create the files below. It downloads one book, pushes that book's *current* server position back unchanged (if the server has no position for the book, that step is skipped and says so; it never writes 0%), and lists requests. It never files a request and never changes your KOReader sync account. Needs the M1 APK (or any build containing `frontend/apps/margin/`), which installs as stock KOReader plus these modules.
 
 1. Connect the Boox to Wi-Fi. In KOReader's data folder (the one holding `settings/`), create `margin-m1-test/credentials.lua`:
    ```lua

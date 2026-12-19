@@ -51,9 +51,10 @@ function DeviceTest.run()
         step(report, "progress round trip", function()
             local before, fetch_err = svc.progress:fetch(hash)
             if not before then return nil, fetch_err end
+            -- Never invent a position: with nothing on the server there is nothing safe to write back.
+            if not before.has_remote then return "SKIPPED push, server has no progress for this book" end
             -- Writes back what the server already holds, so the real position is untouched.
-            local position = before.has_remote and before or { percentage = 0, progress = "" }
-            local pushed, err = svc.progress:push(hash, position.percentage, position.progress, position.timestamp)
+            local pushed, err = svc.progress:push(hash, before.percentage, before.progress, before.timestamp)
             return pushed and "same position pushed back" or nil, err
         end)
     end

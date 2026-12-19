@@ -347,11 +347,6 @@ function Requests:dismiss(id)
     return self.ctx.http:call("POST", "/book-requests/" .. tostring(id) .. "/dismiss", { auth = "key" })
 end
 
---- Leaves a request someone else made (204, empty body).
-function Requests:leave(id)
-    return self.ctx.http:call("DELETE", "/book-requests/" .. tostring(id) .. "/subscription", { auth = "key" })
-end
-
 ---------------------------------------------------------------------------
 -- Change detection for the sync triggers
 ---------------------------------------------------------------------------

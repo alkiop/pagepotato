@@ -179,6 +179,13 @@ describe("Margin BookOrbit sync", function()
         assert.are.equal(pushes, fake:count("POST", "/api/v1/koreader/plugin/progress"))
     end)
 
+    it("keeps a book marked for the next sweep when its page stats fail", function()
+        fake:replace("POST", "/api/v1/koreader/plugin/page%-stats", function() return { status = 500, body = {} } end)
+        local report = assert(svc.sync:sweep())
+        assert.are.equal("stats", report.errors[1].phase)
+        assert.is_true(svc.sync:bookState(H1).needs_sync)
+    end)
+
     it("queues the position and defers the rest when a book closes offline", function()
         online = false
         local report = svc.sync:onBookClose({ hash = H1, percentage = 0.5, progress = "/q", timestamp = 200,

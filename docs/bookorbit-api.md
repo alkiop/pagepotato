@@ -225,7 +225,7 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 - `GET /book-requests?page=&limit=&status=&mediaKind=&sortBy=createdAt&sortDir=desc&includeDismissed=false` → `{items: BookRequestItem[], total}`
 - `GET /book-requests/:id` → `BookRequestItem`
 - `GET /book-requests/summary` → `{pending, active, mine, mineTotal, allTotal}`
-- `POST /book-requests/:id/cancel` `{deleteFiles: false}`, `POST /book-requests/:id/dismiss`, `DELETE /book-requests/:id/subscription` (leave someone else's request)
+- `POST /book-requests/:id/cancel` `{deleteFiles: false}`, `POST /book-requests/:id/dismiss`
 
 `BookRequestItem` (relevant fields): `id, title, authors[], coverUrl, mediaKind, status, statusReason, failureCode, decisionNote, decidedAt, matchedBookId, targetBookId, download {…} | null, createdAt, updatedAt`.
 
