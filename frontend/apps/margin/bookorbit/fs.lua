@@ -10,7 +10,7 @@ local bit = require("bit")
 local Fs = {}
 Fs.__index = Fs
 
---- opts.lfs: an lfs-compatible module (KOReader: libs/libkoreader-lfs). Optional.
+--- opts.lfs: an lfs-compatible module (KOReader: libs/libkoreader-lfs). Optional, but list() needs it.
 function Fs.new(opts)
     opts = opts or {}
     return setmetatable({ lfs = opts.lfs }, Fs)
@@ -48,6 +48,22 @@ end
 
 function Fs:rename(from, to)
     return os.rename(from, to)
+end
+
+--- The names in a folder, newest first; empty when it can't be read.
+function Fs:list(dir)
+    local names, changed = {}, {}
+    local ok, iterate, state = pcall(self.lfs.dir, dir)
+    if not ok then return names end
+    for name in iterate, state do
+        table.insert(names, name)
+        changed[name] = self.lfs.attributes(dir .. "/" .. name, "modification") or 0
+    end
+    table.sort(names, function(a, b)
+        if changed[a] ~= changed[b] then return changed[a] > changed[b] end
+        return a < b
+    end)
+    return names
 end
 
 function Fs:dirname(path)
