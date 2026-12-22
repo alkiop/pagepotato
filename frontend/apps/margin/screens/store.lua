@@ -186,7 +186,7 @@ function Store:tapped(item)
         })
     elseif state == "declined" then
         local reason = item.decisionNote or item.statusReason
-        kit.ask(by(item) .. " was declined." .. (reason and "\n\n" .. reason or ""), {
+        kit.ask((item.status == "failed" and "BookOrbit couldn't get " .. by(item) .. "." or by(item) .. " was declined.") .. (reason and "\n\n" .. reason or ""), {
             { "Remove from list", function()
                 self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
             end },
@@ -278,7 +278,7 @@ end
 function Store:discover(width, height)
     local books = app.books:discover()
     if #books == 0 then
-        return kit.para("Books from your library show up here after a sync.", "body", width)
+        return kit.col{ kit.v("m"), kit.para("Books from your library show up here after a sync.", "body", width) }
     end
     local columns, gap = 4, theme.gap.m
     local w = math.floor((width - (columns - 1) * gap) / columns)
@@ -324,14 +324,14 @@ end
 function Store:requests(width, height)
     local items = self:items()
     if self.problem or #items == 0 then
-        return kit.para(self.problem or
-            "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "body", width)
+        return kit.col{ kit.v("m"), kit.para(self.problem or
+            "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "body", width) }
     end
     local label = kit.section(width, "My requests")
     return kit.col{ label, pagedRows(self, items, width, height - label:getSize().h, function(item, row_h)
         return kit.entry(width, row_h, {
             title = item.title, subtitle = table.concat(item.authors or {}, ", "),
-            right = item.queued and "Not sent yet" or STATUS[item.margin_state],
+            right = item.queued and "Not sent yet" or item.status == "failed" and "Failed" or STATUS[item.margin_state],
         }, function() self:tapped(item) end)
     end) }
 end

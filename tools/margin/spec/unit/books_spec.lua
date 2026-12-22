@@ -157,6 +157,16 @@ describe("Library index", function()
         assert.are.same({ [4] = true }, books:genreIds(5))
     end)
 
+    it("cuts long file names between characters", function()
+        svc.ctx.download_dir = dir
+        for _, title in ipairs({ ("猫"):rep(60), "a" .. ("猫"):rep(60), ("é"):rep(90), ("a"):rep(200) }) do
+            local name = svc.delivery:defaultPath({ title = title }, { id = 1, format = "epub" }):sub(#dir + 2, -6)
+            assert.is_true(#name <= 120 and #name >= 117)
+            assert.are.equal(title:sub(1, #name), name)
+            assert.is_nil(title:sub(#name + 1, #name + 1):match("[\128-\191]"))
+        end
+    end)
+
     it("turns publisher HTML into paragraphs", function()
         local plain = Books.plainText
         assert.are.equal("One & two\nthree\n\nFour…", plain('<p class="x">One &amp;  two<br/>three</p>\n<p>Four&hellip;</p>'))
