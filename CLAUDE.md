@@ -57,35 +57,39 @@ It replaces three things with one seamless app:
 Wi-Fi is not a step; it's offered when the device is offline. The one-time Boox steps (§7: default home app, permissions, gestures and navball off) aren't part of setup: they live in Settings → Device setup and as a dismissible card on Home.
 
 ### Home
-- "Continue reading" hero card: cover, title, % read, time left in chapter
-- Recently added row (includes newly fulfilled requests, with a small "New" badge)
-- Status strip: Wi-Fi, battery, last sync time, and a single sync button
+- "Continue reading" hero card: cover, title, % read, time left in the book
+- One shelf of four: Recently added (includes newly fulfilled requests, marked "New") or Want to read
+- A device setup card until it's done or dismissed
+- Status in the header: Wi-Fi, battery, clock. Tapping it opens quick settings, with last sync and Sync now
 
 ### Library
-- Grid/list toggle, sort (recent, title, author), filters: on device / in cloud / finished
+- One "Sort and filter" sheet: sort (newest, title, author), filters (reading / on device / not downloaded / finished), covers or list
 - Collections and series from BookOrbit
 - Tapping a cloud book downloads it, then opens it. Long-press: remove download, mark finished, book details
 
 ### Book details
 - Cover, title, author, description, series, progress, download/remove, open
 
-### Requests
-- Search (BookOrbit's metadata search) → book card → "Request"
-- My requests with status: waiting, approved, on its way, being checked, ready, declined, couldn't get it
+### Requests (the Store tab)
+- One search: own library first, then BookOrbit's metadata search → "Request"
+- My requests, a page of its own, with status: waiting, approved, on its way, being checked, ready, declined, couldn't get it
 - With the right permissions: approve or decline requests, and choose a copy from what BookOrbit found (score, source, format, size)
 - Fulfilled books download automatically and appear on Home
 - Mirror whatever the BookOrbit iOS app's native request flow does, so behaviour is consistent across devices
 
 ### Reader overlay (tap centre)
-- Top: back to Home, title, bookmark, search in book
-- Bottom: progress scrubber with chapter ticks, table of contents
+- Top: Home, Text ("Aa"), Contents, Notes, Search, Bookmark
+- Bottom: chapter, time left, progress scrubber with chapter ticks, page and %
 - One "Aa" panel: font, size, line spacing, margins, alignment, bold
-- One light panel: brightness and warmth
+- Light (brightness and warmth) is in quick settings: swipe down from the top
 - Highlights/notes list
 - Nothing else. Advanced KOReader options stay behind the escape hatch.
 
 ### Settings
-- Wi-Fi, Light, Sleep & power, Reading defaults, Sync, Storage, Updates, Device setup, Account (name, server, sign in again, sign out), About (version, licences, source link)
+- Account card (name, server, sign in again, sign out)
+- Device: Wi-Fi, Light, Sleep, Device setup
+- Reading: Text and page, Request books in
+- Potato: Sync, Storage, Updates, About (version, licences, source link)
 
 ### Sleep screen
 - Investigate whether Boox lets an app set the sleep/lock image. If yes, show the current book's cover (Kindle/Kobo style). If not, document it and leave Boox's setting alone.

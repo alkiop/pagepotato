@@ -6,11 +6,11 @@ About 20 minutes. Note the number of anything that goes wrong; a photo helps mos
 
 ## Setup
 
-1. Install the APK from the GitHub release and open Potato. Expect "Hi, I'm Potato." If you were signed in already, get there with Settings, Account, Sign out; downloaded books stay.
+1. Install the APK from the GitHub release and open Potato. Expect "Hi, I'm Potato." If you were signed in already, get there with Settings, the card with your name, Sign out; downloaded books stay.
 2. **Sign in by typing.** Tap Sign in and enter address, username and password. If the device is offline, Potato offers Wi-Fi first. *The most important step: it hasn't run against a real server yet. If it fails, stop here and send me the message.*
 3. Expect "Welcome, " and your name, then your covers. Tap Start reading.
 4. Is KOReader or any other device still syncing? Potato should have left its sync login alone.
-5. Settings, Device setup: do each step. The list ends with "Nothing left to peel."
+5. Settings (the menu icon at the top right), Device setup: do each step. The list ends with "Nothing left to peel."
 6. Press Home from another app. The very first press may take a few seconds; after that Potato should appear at once, never the Boox launcher.
 7. Restart the device. Potato should open by itself.
 
@@ -23,24 +23,24 @@ About 20 minutes. Note the number of anything that goes wrong; a photo helps mos
    key=bok_…
    ```
 
-9. `bookorbit.koplugin.zip`, the KOReader plugin as BookOrbit gives it to you. Potato asks whether to delete it. Reading and syncing work; requesting books needs a sign-in with your password: do that now, in Settings, Account, Sign in again.
+9. `bookorbit.koplugin.zip`, the KOReader plugin as BookOrbit gives it to you. Potato asks whether to delete it. Reading and syncing work; requesting books needs a sign-in with your password: do that now, in Settings, the card with your name, Sign in again.
 
 ## Reading
 
-10. Download a book from Library and open it. Turn pages by tap, swipe and the side buttons.
-11. Tap the middle of the page. Change size, font and margins.
+10. Tap a book with a cloud in Library. It should download and open. Turn pages by tap, swipe and the side buttons.
+11. Tap the middle of the page, then Text. Change size, font and margins.
 12. Swipe down from the top. Do brightness and warmth change the light? How does the colour look?
-13. Highlight a sentence, add a note, and leave the book.
+13. Hold a word and drag to the end of the sentence, tap Note and write one. Then tap the middle of the page and Home.
 14. In the iOS app: are the position, the highlight and the note there?
 15. Read further on iOS, then reopen the book on the Boox. It should offer to go there.
 16. Put the device to sleep in a book and wake it. Same page? Is Wi-Fi back?
 
 ## The rest
 
-17. Request a book in Store, approve it in BookOrbit, then sync. It should download and show "New". Known gaps are listed in `docs/requests-plan.md`.
-18. Set the sleep time to 2 minutes and wait. Does it sleep on time?
+17. Search for a book you don't have in Store, tap it and Request, approve it in BookOrbit, then sync (tap the clock, Sync now). It should download and say "New" on Home. Known gaps are listed in `docs/requests-plan.md`.
+18. Settings, Sleep: choose 2 minutes and wait. Does it sleep on time?
 19. Turn Wi-Fi off, read and highlight, turn it on, sync. Did both arrive?
-20. How much does the screen flash, and does old text show through? "Clear the screen" in Settings, Reading changes it.
+20. How much does the screen flash, and does old text show through? "Clear the screen" in Settings, Text and page changes it.
 21. Settings, Wi-Fi: allow location, turn Wi-Fi off and on, and join your network by typing its password. If Boox refuses, send me the message.
 
 ## Known about this build
