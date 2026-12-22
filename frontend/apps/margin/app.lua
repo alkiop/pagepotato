@@ -138,7 +138,7 @@ function App.explain(err)
     end
     if kind == "deferred" then return "Waiting for Wi-Fi." end
     if kind == "unsupported" then return "This BookOrbit is too old for Potato. Update it, then try again." end
-    if kind == "not_found" then return "BookOrbit no longer has this." end
+    if kind == "not_found" then return "BookOrbit doesn't have this any more, or your account can't open it." end
     if kind == "io" then return "Can't save to this device. Check the free space in Settings, Storage." end
     return "BookOrbit had a problem. Try again in a few minutes."
 end
