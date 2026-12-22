@@ -181,7 +181,7 @@ local About = kit.Screen:extend{ title = "About" }
 
 local CREDITS = {
     "Potato is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). It comes without any warranty. You may share and change it under the same licence.",
-    "It is built on KOReader, © the KOReader authors, AGPL-3.0. The BookOrbit sync is derived from the BookOrbit plugin for KOReader, © the BookOrbit contributors, AGPL-3.0.",
+    "It is built on KOReader, © the KOReader authors, AGPL-3.0. The BookOrbit sync is derived from the BookOrbit plugin for KOReader, © the BookOrbit contributors, AGPL-3.0. Powered by BookOrbit.",
     "Set in Bitter, © The Bitter Project Authors, and Literata, © The Literata Project Authors. Both are under the SIL Open Font License 1.1.",
 }
 
