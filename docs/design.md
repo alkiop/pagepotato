@@ -16,6 +16,7 @@ Panel: 1264 x 1680, 300 ppi, Kaleido 3 (16 grays; colour at half resolution, so 
 6. **Say it once, plainly.** Sentence case. No exclamation marks, no "Oops", no ellipsis unless work is happening. Errors say what happened and what to do: "Can't reach your library. Check Wi-Fi, then try again."
 7. **Nothing moves.** No spinners, scrolling or fades. Lists page. Work shows a static line ("Downloading, 40%") redrawn at most once a second.
 8. **Every target is at least 90 px (48 dp).** The visible mark can be smaller; the touch area can't.
+9. **The potato is the joke; the app is calm and exact.** It appears only on pages that would otherwise be empty, through `kit.empty`: the potato, one dry line, a plain sentence with the fact and what to do next, at most one button. "Nothing left to peel. This device is set up." At most one per screen, always still. Never in an error that costs the reader something, over content, or while reading.
 
 ## Tokens
 
@@ -24,7 +25,9 @@ Values live in `theme.lua`; this is what they're for.
 | Token | Value | Use |
 | --- | --- | --- |
 | `margin` | 32u (68 px) | left and right page margin |
+| `top` | 30u (64 px) | space above every page; `kit.Screen` adds it, screens don't |
 | `gap.xs/s/m/l/xl` | 4 / 8 / 16 / 28 / 48u | spacing scale; nothing in between |
+| `display` | Bitter Bold 38 | the one line of a first-run page |
 | `title` | Bitter Bold 28 | screen titles |
 | `book_l` | Bitter Bold 22 | title on the Home hero and Book details |
 | `book_m` | Bitter Bold 18 | titles in lists, pushed-screen titles |
@@ -39,6 +42,17 @@ Values live in `theme.lua`; this is what they're for.
 Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-aligned, never cropped. A book without artwork gets a typographic cover.
 
 ## Screens
+
+**First run.** Three pages, no tabs, no step counter.
+
+- *Welcome*: the potato, "Hi, I'm Potato.", Sign in, and under it the quiet "I have a sign-in file". A file Potato can already see is offered without asking.
+- *Sign in*: "Where are your books?" with address, username and password as ruled lines; tapping one opens it, and its button leads through the empty ones, then signs in. An error sits under its field, whose line thickens. "No password?" offers an API key or a sign-in file. Offline, a sheet offers Choose Wi-Fi and carries on afterwards.
+- *Sign-in file*: "Found your sign-in file" names the server before anything is used. Without file access it asks "May I look for it?"; without a file it says how to make one. `potato.txt` is deleted after signing in; for the zip Potato asks.
+- *Library ready*: "Welcome, name.", then up to eight covers, four across, and Start reading. If the books don't arrive: the reason, Try again (or Choose Wi-Fi), Continue without.
+
+**Account** (in Settings). Name, server, Sign in again (the same sign-in page), Sign out. After the plugin zip, a note says that requesting books needs a sign-in with a password.
+
+**Device setup** (in Settings, and a card on Home that can be dismissed). What Android and Boox want done by hand: home screen, files, sleep time, updates, gestures. A row says Set up, then shows a check.
 
 **Header** (the four tabs): bold title, a subtitle under it; right: Wi-Fi, battery, clock (tap for sync, Wi-Fi, settings), search, menu (opens Settings). **Tab bar**: Home, Library, Goals, Store, icon over word; the active one is blue with a blue bar above. **Pushed screens** have a back chevron and a title, no tabs. Depth never exceeds two.
 

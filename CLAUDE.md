@@ -21,7 +21,7 @@ It replaces three things with one seamless app:
 ## 2. Target device and constraints
 
 - **Device:** Boox Go Color 7 (Gen II). Android 13, Kaleido 3 color E Ink, 1680×1264, physical page-turn buttons, **Wi-Fi only (no cellular)**. Boox's custom Android layer ("Boox OS") sits on top.
-- **One user per device.** Auth is a BookOrbit API key, entered once at setup.
+- **One user per device.** They sign in once, with their BookOrbit login or a sign-in file (`docs/bookorbit-api.md` §1).
 - **Server:** self-hosted BookOrbit on Prannoy's home server. The cloud build sandbox will NOT be able to reach it — see §11.
 - **License:** KOReader is AGPL-3.0. This fork stays AGPL-3.0 and public on GitHub. Keep upstream attribution and any vendored plugin licences.
 - **Content policy:** the app only talks to the user's own BookOrbit server. Do not add integrations with download sources, indexers or shadow libraries. Requests go to BookOrbit; what BookOrbit does with them is configured server-side. Approving requests and choosing among the copies BookOrbit found is fine, for people whose BookOrbit account and API key allow it; configuring sources is not (decided 2026-12-22).
@@ -49,11 +49,12 @@ It replaces three things with one seamless app:
 
 ## 4. Screens (the whole app)
 
-### First-run setup (wizard)
-1. Wi-Fi: pick a network, enter the password (in-app, §6)
-2. Server URL and API key. Validate against the server and show the user's name on success.
-3. One-time Boox steps the app can't do itself, shown as a checklist with deep links (§7): set Margin as default home app, turn off Boox gestures/navball, grant required permissions.
-4. Initial sync with a progress screen, then land on Home.
+### First-run setup
+1. Welcome: "Sign in", or "I have a sign-in file".
+2. Sign in with one BookOrbit login: address, username, password. Potato gets its own API key and sync login from that. Or use a file: `potato.txt` or BookOrbit's KOReader plugin zip.
+3. Library ready: first sync, a greeting by name and covers, then "Start reading" lands on Home.
+
+Wi-Fi is not a step; it's offered when the device is offline. The one-time Boox steps (§7: default home app, permissions, gestures and navball off) aren't part of setup: they live in Settings → Device setup and as a dismissible card on Home.
 
 ### Home
 - "Continue reading" hero card: cover, title, % read, time left in chapter
@@ -84,7 +85,7 @@ It replaces three things with one seamless app:
 - Nothing else. Advanced KOReader options stay behind the escape hatch.
 
 ### Settings
-- Wi-Fi, Light, Sleep & power, Reading defaults, Sync, Storage, Updates, Account (server, sign out), About (version, licences, source link)
+- Wi-Fi, Light, Sleep & power, Reading defaults, Sync, Storage, Updates, Device setup, Account (name, server, sign in again, sign out), About (version, licences, source link)
 
 ### Sleep screen
 - Investigate whether Boox lets an app set the sleep/lock image. If yes, show the current book's cover (Kindle/Kobo style). If not, document it and leave Boox's setting alone.
@@ -168,7 +169,7 @@ Each milestone ends with a release APK on GitHub and a device test checklist.
 ## 13. Definition of done
 
 On a factory-fresh Go Color 7 Gen II:
-1. Install the APK and run setup (Wi-Fi, server, API key, checklist).
+1. Install the APK, sign in with a BookOrbit login or a sign-in file, and do the steps in Settings → Device setup.
 2. Press Home → Margin's Home screen appears. No Boox launcher.
 3. Request a book in Margin → approve it in BookOrbit → it appears on Home and downloads automatically.
 4. Read a chapter and highlight a passage.

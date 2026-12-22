@@ -167,7 +167,7 @@ Rule violations are `400` with a list of messages and no code. The rest carry an
 All [live]. So Potato needs a key set to **Read and write** with the **book requests** permission.
 
 - **New keys expire after 90 days** unless "never" is chosen. [live]
-- `GET /auth/me` lists a key's permissions but not whether it can write. [live] Setup therefore accepts a read-only key that fails on the first request.
+- `GET /auth/me` lists a key's permissions but not whether it can write. [live] Sign-in therefore tests that separately (step 2).
 - Search and the provider list need no permission. [live]
 - **Approval.** A request waits as `pending` unless both the account and the key hold `book_request_auto_approve`. The same account asking with a key that lacks it got `pending`. [live] Self-approved requests need a default ebook library on the server; without one the request is refused with `SUBMIT_DESTINATION_REQUIRED`, and with one it's `approved` at once. [live]
 - An admin can't approve without a destination library either (`BOOK_REQUEST_DESTINATION_REQUIRED`). [live]
@@ -281,7 +281,7 @@ In order. Each step is its own commit and works alone. S is under about 40 lines
 
 - **Files:** `bookorbit/auth.lua`, `app.lua` (`explain`), `screens/store.lua` (`explain`, `tapped`), `screens/signin.lua`.
 - **Change:** choose the sentence by error code. Setup also posts an empty availability list, which catches a read-only key.
-- **Reader sees:** on the sign-in screen, "This key can only read. In BookOrbit, make a key with Read and write access and the book requests permission." The hint under the key field says the same, and to choose no expiry. A request that can't be sent shows its reason when tapped.
+- **Reader sees:** on the sign-in screen, "This key can only read. In BookOrbit, make a key with Read and write access, KOReader sync and the book requests permission." The API key page says the same. A request that can't be sent shows its reason when tapped.
 - **Tests:** each kind of key gets its own sentence. **Mock:** a read-only key and a key without the permission.
 
 ### Step 3. Let people leave a request, and cancel later (W3, M3) — S, low risk — built

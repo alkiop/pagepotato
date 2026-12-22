@@ -80,8 +80,8 @@ The framework rule on Android 10–14 (`WifiServiceImpl`, **Expected (AOSP)**): 
 | Area | Effect of targetSdk 28 on Android 13 | Severity |
 | --- | --- | --- |
 | Install | Allowed. Android 14 blocks only `targetSdk < 23`; Android 15 blocks `< 24`. No "built for an older Android" dialog (shown only below 23). | OK |
-| Storage | Better, not worse: apps targeting ≤ 29 keep legacy external storage even on Android 11+. But the manifest's `READ/WRITE_EXTERNAL_STORAGE android:maxSdkVersion="29"` refers to the *device* SDK, so on Android 13 those permissions aren't declared. Keep relying on `MANAGE_EXTERNAL_STORAGE` (all-files access), which the setup checklist already grants. | Test |
-| Scanning | `startScan()` is throttled to 4 calls per 2 minutes in the foreground. Results need `ACCESS_COARSE_LOCATION` (fine for ≤ 28) granted at runtime **and the system Location toggle on**. `NEARBY_WIFI_DEVICES` only applies to targetSdk ≥ 33. | Setup step |
+| Storage | Better, not worse: apps targeting ≤ 29 keep legacy external storage even on Android 11+. But the manifest's `READ/WRITE_EXTERNAL_STORAGE android:maxSdkVersion="29"` refers to the *device* SDK, so on Android 13 those permissions aren't declared. Keep relying on `MANAGE_EXTERNAL_STORAGE` (all-files access), which Settings, Device setup asks for. | Test |
+| Scanning | `startScan()` is throttled to 4 calls per 2 minutes in the foreground. Results need `ACCESS_COARSE_LOCATION` (fine for ≤ 28) granted at runtime **and the system Location toggle on**. `NEARBY_WIFI_DEVICES` only applies to targetSdk ≥ 33. | Asked on the Wi-Fi page |
 | Forgetting networks | A legacy app can only modify or remove networks **it created**. Networks saved in Boox Settings show in `getConfiguredNetworks()`? **No**: since Android 10 that returns only the caller's own networks for non-privileged apps. So "forget" only works on networks added through Margin. | UX caveat |
 | Saved-network list | Same: Margin can't list networks saved by Boox Settings. It *can* show the connected SSID (`WifiManager.getConnectionInfo`, needs location permission) and scan results. | UX caveat |
 | Behaviour changes 29–30 we lose | Background location limits, package-visibility filtering (we declare `QUERY_ALL_PACKAGES` anyway), scoped-storage enforcement: none are features we rely on. | OK |
@@ -114,7 +114,7 @@ Works at targetSdk ≥ 29 with no special rights: the app suggests SSID+password
 
 **Plan A as the default, Plan B as an opt-in "Dedicated device mode"**, both pending the §9 device tests.
 
-- Plan A covers every Wi-Fi task a reader actually does (on/off, pick network, enter password, see connection) with no adb, which matches "never leave the app" for a normal setup. Its caveats (can't list or forget Boox-saved networks, needs the Location toggle) are acceptable and can be explained once in setup.
+- Plan A covers every Wi-Fi task a reader actually does (on/off, pick network, enter password, see connection) with no adb, which matches "never leave the app" for a normal setup. Its caveats (can't list or forget Boox-saved networks, needs the Location toggle) are acceptable; the Wi-Fi page explains the Location one.
 - Plan B is the only way to get true kiosk behaviour (no notification shade, no Boox launcher escape) and silent updates. Its adb step makes it unsuitable as the default, but it's the right choice for Prannoy's own device. Margin's code should support both: try the call, and if it fails because we're neither legacy-target nor DO, say so.
 - If test A1 fails (Onyx removed the legacy exemption), Plan B becomes the only in-app option. Stop and report before building the Wi-Fi UI, as CLAUDE.md says.
 
@@ -128,7 +128,7 @@ Works at targetSdk ≥ 29 with no special rights: the app suggests SSID+password
 
 ## 4. Sleep timeout
 
-**Confirmed (code):** already implemented in `Timeout.kt` behind `WRITE_SETTINGS`, with KOReader's own 2–45 min clamp. It sets the system timeout while KOReader is in the foreground and restores the previous value on pause. Margin needs (a) the `WRITE_SETTINGS` grant in the setup checklist, (b) its own UI over `android.timeout.set()`. Note the restore-on-pause behaviour: once Margin is the home app it is effectively always in the foreground, so this is fine. **Unknown (Boox):** whether Onyx's own power manager (Settings → Power → "Auto sleep") overrides `SCREEN_OFF_TIMEOUT`. Test S1.
+**Confirmed (code):** already implemented in `Timeout.kt` behind `WRITE_SETTINGS`, with KOReader's own 2–45 min clamp. It sets the system timeout while KOReader is in the foreground and restores the previous value on pause. Margin needs (a) the `WRITE_SETTINGS` grant in Settings, Device setup, (b) its own UI over `android.timeout.set()`. Note the restore-on-pause behaviour: once Margin is the home app it is effectively always in the foreground, so this is fine. **Unknown (Boox):** whether Onyx's own power manager (Settings → Power → "Auto sleep") overrides `SCREEN_OFF_TIMEOUT`. Test S1.
 
 ## 5. Battery, storage
 
@@ -136,7 +136,7 @@ Read-only and already plumbed: KOReader reads battery via the launcher's `getBat
 
 ## 6. Status bar / notification shade
 
-Immersive fullscreen (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY` / `WindowInsetsController`) is already how KOReader runs. A swipe from the edge still reveals the shade temporarily. Fully blocking it needs lock-task mode (Plan B). **Unknown (Boox):** Onyx's own top-edge gestures and navball are separate from Android's status bar; they must be turned off in Boox settings either way (setup checklist).
+Immersive fullscreen (`SYSTEM_UI_FLAG_IMMERSIVE_STICKY` / `WindowInsetsController`) is already how KOReader runs. A swipe from the edge still reveals the shade temporarily. Fully blocking it needs lock-task mode (Plan B). **Unknown (Boox):** Onyx's own top-edge gestures and navball are separate from Android's status bar; they must be turned off in Boox settings either way (Settings, Device setup).
 
 ---
 

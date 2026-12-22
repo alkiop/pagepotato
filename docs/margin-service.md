@@ -26,7 +26,7 @@ svc:setCredentials({ api_key = "bok_...", ko_username = "me", ko_password = "...
 local check = svc.auth:validateAll()   -- check.key.name, check.ok, per-credential errors
 ```
 
-Calls return `result` or `nil, err`; `err.kind` is one of `auth`, `forbidden`, `rate_limited`, `api_key`, `not_found`, `network`, `timeout`, `server`, `deferred`, ... and `err.transient` says whether to retry. The service never creates, resets or PATCHes the KOReader credential, and requests use `/admin/book-requests` or `/book-request-fulfilment` only for accounts with that right (docs/bookorbit-api.md, section 3.8), never the routes that set up sources or download clients.
+Calls return `result` or `nil, err`; `err.kind` is one of `auth`, `forbidden`, `rate_limited`, `api_key`, `not_found`, `network`, `timeout`, `server`, `deferred`, ... and `err.transient` says whether to retry. Signing in (`account.lua`) creates a KOReader credential only when there is none; nothing ever resets or PATCHes one, and requests use `/admin/book-requests` or `/book-request-fulfilment` only for accounts with that right (docs/bookorbit-api.md, section 3.8), never the routes that set up sources or download clients.
 
 ## Tests
 

@@ -366,7 +366,7 @@ Each is one commit with specs, checked in the emulator against the mock. S is un
 
 **7. How far along.** `requests:describe`. "42% of it has arrived" in the sheet for a request being downloaded, from one `GET` when tapped. Size S, risk low.
 
-Steps 1 to 4 are the useful whole; 5 completes them. 6 and 7 can wait. Each step updates design.md and bookorbit-api.md, and the key hint at sign-in mentions the optional rights after step 3.
+Steps 1 to 4 are the useful whole; 5 completes them. 6 and 7 can wait. Each step updates design.md and bookorbit-api.md.
 
 **Skipped, and why**
 
@@ -408,4 +408,4 @@ Decisions: A yes, B yes without a PIN, C yes and only for those with the right, 
 - A result someone else has already asked for offers Request, not Choose a copy: only the first person to ask may choose.
 - Without a library of BookOrbit's own choice for new books, Potato asks which one before filing a request to choose for.
 - A file can be held although it is the right book, because its name is taken in the library. Keep it then fails, and Potato sends the reader to BookOrbit on the web.
-- The sign-in page doesn't mention the extra rights, so nobody without them hears of them.
+- Signing in with a password asks for the extra rights the account has. The API key page doesn't mention them.
