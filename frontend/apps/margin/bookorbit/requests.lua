@@ -427,6 +427,7 @@ function Requests:submit(candidate, opts)
     opts.language = opts.language or self:languageChoices({ candidate, unpack(opts.others or {}) })[1]
     if not opts.provider_labels then opts.provider_labels = self:providers() or {} end
     local body = Requests.buildSubmission(candidate, opts)
+    if opts.choose_for then body.selfServe, body.targetLibraryId = true, opts.choose_for end
     local result, err = self.ctx.http:call("POST", "/book-requests", { auth = "key", body = body })
     if result then
         Requests.decorate(result.request)
@@ -437,6 +438,7 @@ function Requests:submit(candidate, opts)
         self.ctx.outbox:enqueue("request", outboxKey(candidate), { body = body })
         return { queued = true, error = err }
     end
+    if opts.choose_for and err.kind == "forbidden" then self:checkRight("choose", err) end
     return nil, err
 end
 

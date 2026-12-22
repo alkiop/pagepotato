@@ -56,6 +56,8 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Copies.** For people who may choose one: a request that waits for a copy says Choose a copy and opens a page of what BookOrbit found, best first. A row is the source's own title, the score as a plain number at the right, and one gray line: source, format, size, at most one warning. The source's name is shortened to fit, never the rest. "Format not stated" is said, a missing size is left out. A row opens a sheet with the score in sentences and Get this copy. Refused: the reason in one sentence, and the row says Already tried. Search again asks for another title. No filters, sorting or colours for good and bad scores.
 
+An account and key that may choose copies for their own requests see Choose a copy instead of Request when asking for a book; it files the request and opens the copies. Everyone else sees only Request. Leaving without choosing keeps it in My requests as Choose a copy. It is never sent later: without a connection Potato says so.
+
 **Right book?** The same people see this word when BookOrbit holds a file back. The sheet says what was asked for and what arrived, with Wrong book and Keep it. What needs more than those two words is finished in BookOrbit on the web, and the sheet says so.
 
 **Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet. Request books in: a checklist of languages, chosen ones first, at least one stays on.

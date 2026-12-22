@@ -208,6 +208,24 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.are.equal("available", assert(cam:keep(item)).status)
     end)
 
+    it("files a request to choose a copy for, only with that right and at most ten", function()
+        local dee = as("s")
+        local item = assert(dee:submit(emma, { choose_for = 1 })).request
+        assert.are.equal("approved", item.status)
+        assert.are.equal("choose", dee:task(item))
+        assert.are.equal("grabbed", assert(dee:choose(item, assert(dee:copies(item)).releases[1])).status)
+        for i = 2, 10 do assert(dee:submit({ provider = "openLibrary", providerId = "OLX" .. i, title = "Book " .. i, authors = { "A" } }, { choose_for = 1 })) end
+        local _, err = dee:submit({ provider = "openLibrary", providerId = "OLX11", title = "Book 11", authors = { "A" } }, { choose_for = 1 })
+        assert.are.equal("SUBMIT_SELF_SERVE_LIMIT", err.code)
+        assert.is_true(dee:rights().choose)
+
+        server.control("POST", "permissions", { user = 4, permissions = { "book_request_access" } })
+        _, err = dee:submit({ provider = "openLibrary", providerId = "OLX12", title = "Book 12", authors = { "A" } }, { choose_for = 1, queue_if_offline = false })
+        assert.are.equal("RIGHT_WITHDRAWN", err.code)
+        assert.is_false(dee:rights().choose)
+        assert.is_nil(dee:task(item))
+    end)
+
     it("never sends both credentials on one request", function()
         assert(svc.capabilities:fetch())
         local headers = server.control("GET", "state").last_headers

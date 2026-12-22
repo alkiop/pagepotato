@@ -87,29 +87,36 @@ function Results:confirm(result)
     local book = result.candidate
     local languages = app.service.requests:languageChoices({ book, unpack(result.others) })
     local language = languages[1]
+    local requests = app.service.requests
+    local choose = requests:rights().choose and not result.asked -- what someone else asked for is theirs to look after
+    local function send(library_id)
+        local sent, err = app:busy("Sending your request", function()
+            return requests:submit(book, { others = result.others, language = language, queue_if_offline = not library_id, choose_for = library_id })
+        end)
+        if not sent then return complain(err) end
+        result.requested = true
+        if sent.request then
+            local items = { sent.request }
+            for _, item in ipairs(app.books:requests()) do
+                if item.id ~= sent.request.id then table.insert(items, item) end
+            end
+            app.books:setRequests(items)
+        end
+        self:update()
+        if library_id and requests:task(sent.request) == "choose" then
+            require("apps/margin/screens/copies").open(sent.request, function(item)
+                if item then app.books:updateRequest(item) end
+            end)
+        elseif sent.queued then
+            kit.ask("Can't reach your library right now. Potato sends this request at the next sync.", { { "OK" } })
+        elseif sent.subscribed then
+            kit.ask("Added you to the request that was already there.", { { "OK" } })
+        end
+    end
     kit.ask("Request " .. by({ title = book.title or book.displayTitle, authors = book.authors }) .. "?"
         .. (self.unchecked and "\n\nPotato couldn't check whether your library already has it." or ""), {
         { "Cancel" },
-        { "Request", function()
-            local sent, err = app:busy("Sending your request", function()
-                return app.service.requests:submit(book, { others = result.others, language = language, queue_if_offline = true })
-            end)
-            if not sent then return complain(err) end
-            result.requested = true
-            if sent.request then
-                local items = { sent.request }
-                for _, item in ipairs(app.books:requests()) do
-                    if item.id ~= sent.request.id then table.insert(items, item) end
-                end
-                app.books:setRequests(items)
-            end
-            self:update()
-            if sent.queued then
-                kit.ask("Can't reach your library right now. Potato sends this request at the next sync.", { { "OK" } })
-            elseif sent.subscribed then
-                kit.ask("Added you to the request that was already there.", { { "OK" } })
-            end
-        end },
+        choose and { "Choose a copy", function() Handle.library(send) end } or { "Request", function() send() end },
     }, #languages > 1 and function(_, sheet)
         local items = {}
         for i, code in ipairs(languages) do items[i] = { code, Service.languageName(code) } end
@@ -173,13 +180,12 @@ end
 --- Shows a request as BookOrbit answered; without one, asks for the lists again.
 function Store:handled(item)
     if not item then return self:load(0) end
-    local queue, items = {}, {}
+    local queue = {}
     for _, other in ipairs(self.queue or {}) do
         other = other.id == item.id and item or other
         if app.service.requests:task(other) then table.insert(queue, other) end
     end
-    for _, other in ipairs(app.books:requests()) do table.insert(items, other.id == item.id and item or other) end
-    app.books:setRequests(items)
+    app.books:updateRequest(item)
     self.queue = self.queue and queue
     self:update()
     if item.status == "approved" then self:load(3) end -- BookOrbit may start fetching by itself

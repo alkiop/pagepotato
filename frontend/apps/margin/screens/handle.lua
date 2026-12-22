@@ -8,6 +8,7 @@ local Handle = {}
 
 local EXPLAIN = {
     SUBMIT_DESTINATION_REQUIRED = "BookOrbit doesn't know which library requested books go in. An administrator can choose one in its request settings.",
+    SUBMIT_SELF_SERVE_LIMIT = "BookOrbit allows ten books at a time to choose copies for. Choose a copy for one of them, or cancel it, first.",
     BOOK_REQUEST_NOT_CANCELLABLE = "This request is already finished. The next sync shows how it went.",
     GRAB_RELEASE_REFUSED = "This copy can't be used. Choose another.",
     GRAB_SOURCE_REFUSED = "The source didn't give this copy. Choose another.",
@@ -36,6 +37,37 @@ function Handle.by(item)
     return author and item.title .. " by " .. author or item.title
 end
 
+--- Libraries to put a book in, and whether BookOrbit has its own choice; nothing after telling the reader why not.
+local function destinations(media_kind)
+    local places, found = app:busy("Getting your libraries", function() return app.service.requests:libraries(media_kind) end)
+    if not places then return Handle.complain(found) end
+    if #places == 0 then return kit.ask("This account can't open any library to put the book in.", { { "OK" } }) end
+    return places, found
+end
+
+--- A row for each library; pick(id) and chosen() keep the choice.
+local function libraryRows(width, places, chosen, pick)
+    local rows = kit.col{}
+    for i = 1, math.min(#places, 8) do -- what fits; BookOrbit's own choice comes first
+        table.insert(rows, kit.choice(width, places[i].name, places[i].id == chosen, function() pick(places[i].id) end))
+    end
+    return rows
+end
+
+--- Calls go(library id), after asking when BookOrbit has no library of its own choice for new books.
+function Handle.library(go)
+    local places, has_default = destinations()
+    if not places then return end
+    if has_default or #places == 1 then return go(places[1].id) end
+    local place = places[1].id
+    kit.ask("Which library should it go in?", { { "Cancel" }, { "Continue", function() go(place) end } }, function(width, sheet)
+        return libraryRows(width, places, place, function(id)
+            place = id
+            sheet:update()
+        end)
+    end)
+end
+
 -- done(item) takes the request as BookOrbit answered, done() asks for a fresh list.
 function Handle.finish(item, err, done)
     if item then return done(item) end
@@ -49,9 +81,8 @@ end
 
 function Handle.approve(item, done)
     local requests = app.service.requests
-    local places, err = app:busy("Getting your libraries", function() return requests:libraries(item.mediaKind) end)
-    if not places then return Handle.complain(err) end
-    if #places == 0 then return kit.ask("This account can't open any library to put the book in.", { { "OK" } }) end
+    local places = destinations(item.mediaKind)
+    if not places then return end
     local place = places[1].id
     for _, library in ipairs(places) do
         if library.id == item.targetLibraryId then place = library.id end
@@ -70,15 +101,10 @@ function Handle.approve(item, done)
             Handle.finish(approved, approve_err, done)
         end },
     }, #places > 1 and function(width, sheet)
-        local rows = kit.col{}
-        for i = 1, math.min(#places, 8) do -- what fits; BookOrbit's own choice comes first
-            local library = places[i]
-            table.insert(rows, kit.choice(width, library.name, library.id == place, function()
-                place = library.id
-                sheet:update()
-            end))
-        end
-        return rows
+        return libraryRows(width, places, place, function(id)
+            place = id
+            sheet:update()
+        end)
     end)
 end
 

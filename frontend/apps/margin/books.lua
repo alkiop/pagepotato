@@ -373,6 +373,13 @@ function Books:clear()
     end
 end
 
+--- Shows a request as BookOrbit last answered, if it is one of the reader's.
+function Books:updateRequest(item)
+    local items = {}
+    for i, other in ipairs(self:requests()) do items[i] = other.id == item.id and item or other end
+    self:setRequests(items)
+end
+
 function Books:setRequests(items)
     self.index:replace("requests", items)
     self.index:save()
