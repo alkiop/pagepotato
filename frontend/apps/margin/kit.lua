@@ -1,5 +1,6 @@
 --[[-- The few widgets every screen is made of. See docs/design.md. ]]
 
+local Blitbuffer = require("ffi/blitbuffer")
 local BottomContainer = require("ui/widget/container/bottomcontainer")
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
@@ -14,6 +15,7 @@ local InputContainer = require("ui/widget/container/inputcontainer")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local LineWidget = require("ui/widget/linewidget")
 local OverlapGroup = require("ui/widget/overlapgroup")
+local RenderText = require("ui/rendertext")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
@@ -31,10 +33,40 @@ function kit.face(style)
     return Font:getFace(s[1], s[2])
 end
 
+-- KOReader's TextWidget, borders and lines are grayscale only; these add colour.
+local ColorText = TextWidget:extend{}
+
+function ColorText:paintTo(bb, x, y)
+    if not self.use_xtext then return TextWidget.paintTo(self, bb, x, y) end
+    self:updateSize()
+    if self._is_empty then return end
+    self._xshaping = self._xshaping or self._xtext:shapeLine(self._shape_start, self._shape_end,
+        self._shape_idx_to_substitute_with_ellipsis)
+    local pen_x = 0
+    for _, xglyph in ipairs(self._xshaping) do
+        local glyph = RenderText:getGlyphByIndex(self.face.getFallbackFont(xglyph.font_num), xglyph.glyph, self.bold)
+        bb:colorblitFromRGB32(glyph.bb, x + pen_x + glyph.l + xglyph.x_offset,
+            y + self._baseline_h - glyph.t - xglyph.y_offset, 0, 0,
+            glyph.bb:getWidth(), glyph.bb:getHeight(), self.fgcolor)
+        pen_x = pen_x + xglyph.x_advance
+    end
+end
+
+local ColorFrame = FrameContainer:extend{}
+
+function ColorFrame:paintTo(bb, x, y)
+    FrameContainer.paintTo(self, bb, x, y)
+    if self.bordersize > 0 and not Blitbuffer.isColor8(self.color) then
+        local size = self:getSize()
+        bb:paintBorderRGB32(x, y, size.w, size.h, self.bordersize, self.color, self.radius, true)
+    end
+end
+
 --- One line, truncated to width with an ellipsis.
 function kit.text(str, style, opts)
     opts = opts or {}
-    return TextWidget:new{
+    local Widget = opts.color and not Blitbuffer.isColor8(opts.color) and ColorText or TextWidget
+    return Widget:new{
         text = str, face = kit.face(style), max_width = opts.width,
         fgcolor = opts.color or theme.black,
     }
@@ -72,6 +104,9 @@ function kit.col(items) items.align = items.align or "left"; return VerticalGrou
 function kit.row(items) items.align = items.align or "center"; return HorizontalGroup:new(items) end
 
 function kit.rule(width, color, thickness)
+    if color and not Blitbuffer.isColor8(color) then
+        return FrameContainer:new{ bordersize = 0, padding = 0, background = color, kit.rect(width, thickness or theme.hairline) }
+    end
     return LineWidget:new{
         background = color or theme.rule,
         dimen = Geom:new{ w = width, h = thickness or theme.hairline },
@@ -116,16 +151,81 @@ function kit.target(widget, on_tap, width, align)
     }, on_tap)
 end
 
---- The primary action: solid black, one per screen.
-function kit.button(label, on_tap, width)
-    local text = kit.text(label, "strong", { color = theme.white, width = width })
-    return kit.tap(FrameContainer:new{
-        background = theme.black, bordersize = 0, padding = 0,
-        CenterContainer:new{
-            dimen = Geom:new{ w = width or text:getSize().w + 2 * theme.gap.l, h = theme.touch },
-            text,
-        },
-    }, on_tap)
+--- A rounded outline around `widget`. opts: color, background, radius, thickness, pad_h, pad_v.
+function kit.outline(widget, opts)
+    opts = opts or {}
+    return ColorFrame:new{
+        background = opts.background or theme.white, color = opts.color or theme.black,
+        bordersize = opts.thickness or theme.u(1), radius = opts.radius or theme.u(10), margin = 0,
+        padding = 0, padding_left = opts.pad_h, padding_right = opts.pad_h,
+        padding_top = opts.pad_v, padding_bottom = opts.pad_v, widget,
+    }
+end
+
+--- An outlined pill. opts: icon (left), chevron, color (text and outline), on
+-- (tinted), style, width (outer), height. The touch area is always full size.
+function kit.pill(label, on_tap, opts)
+    opts = opts or {}
+    local height, line = opts.height or theme.u(34), theme.u(1)
+    local color = opts.color or theme.black
+    local row = kit.row{}
+    if opts.icon then
+        table.insert(row, kit.icon(opts.icon, theme.u(18)))
+        table.insert(row, kit.h("s"))
+    end
+    table.insert(row, kit.text(label, opts.style or "body", { color = color,
+        width = opts.width and opts.width - 2 * theme.gap.s }))
+    if opts.chevron then
+        table.insert(row, kit.h("s"))
+        table.insert(row, kit.icon("down", theme.u(13)))
+    end
+    local width = opts.width or row:getSize().w + 2 * theme.gap.m
+    local pill = kit.outline(CenterContainer:new{
+        dimen = Geom:new{ w = width - 2 * line, h = height - 2 * line }, row,
+    }, { color = color, background = opts.on and theme.blue_tint, radius = math.floor(height / 2) })
+    return on_tap and kit.target(pill, on_tap) or pill
+end
+
+--- The primary action: a tinted blue pill, one per screen.
+function kit.button(label, on_tap, width, icon)
+    return kit.pill(label, on_tap, {
+        on = true, color = theme.blue, style = "strong", width = width, height = theme.u(42), icon = icon,
+    })
+end
+
+--- One outlined pill split into choices. items = { { key, label or icon= }, ... }.
+function kit.segment(items, active, on_change, width)
+    local height, line = theme.u(34), theme.u(1)
+    local cells, tap_cells = kit.row{}, kit.row{}
+    for _, item in ipairs(items) do
+        local on = item[1] == active
+        local mark = item.icon and kit.icon(item.icon, theme.u(18))
+            or kit.text(item[2], "body", { color = on and theme.blue or theme.black })
+        local w = width and math.floor((width - 2 * line) / #items) or mark:getSize().w + 2 * theme.gap.m
+        table.insert(cells, FrameContainer:new{
+            bordersize = 0, padding = 0, radius = math.floor(height / 2) - line,
+            background = on and theme.blue_tint or theme.white,
+            CenterContainer:new{ dimen = Geom:new{ w = w, h = height - 2 * line }, mark },
+        })
+        table.insert(tap_cells, kit.tap(require("ui/widget/rectspan"):new{ width = w, height = theme.touch },
+            function() if not on then on_change(item[1]) end end))
+    end
+    local size = tap_cells:getSize()
+    local dimen = Geom:new{ w = size.w + 2 * line, h = theme.touch }
+    return OverlapGroup:new{
+        dimen = dimen,
+        CenterContainer:new{ dimen = dimen:copy(), kit.outline(cells, { radius = math.floor(height / 2) }) },
+        CenterContainer:new{ dimen = dimen:copy(), tap_cells },
+    }
+end
+
+--- A rounded, outlined group of the given outer width. build(inner_width) -> content.
+function kit.card(width, build, color)
+    local pad, line = theme.gap.m, theme.u(1)
+    local inner = width - 2 * (pad + line)
+    local content = build(inner)
+    return kit.outline(LeftContainer:new{ dimen = Geom:new{ w = inner, h = content:getSize().h }, content },
+        { color = color, pad_h = pad, pad_v = pad })
 end
 
 --- A label left, a value or widget right, hairline below. The settings row.
@@ -163,14 +263,23 @@ function kit.entry(width, height, opts, on_tap, on_hold)
     }, on_tap, on_hold)
 end
 
-function kit.progress(width, fraction)
-    local height = theme.u(3)
-    local done = math.floor(width * math.max(0, math.min(1, fraction or 0)))
-    return kit.row{
-        kit.rule(done, theme.black, height),
-        kit.rule(width - done, theme.rule, height),
-    }
+--- An outlined bar filled from the left.
+function kit.progress(width, fraction, color, height)
+    height = height or theme.u(8)
+    local line = theme.hairline * 2
+    local inner_w, inner_h = width - 2 * line, height - 2 * line
+    local done = math.floor(inner_w * math.max(0, math.min(1, fraction or 0)) + 0.5)
+    local radius = math.floor(inner_h / 2)
+    return kit.outline(LeftContainer:new{
+        dimen = Geom:new{ w = inner_w, h = inner_h },
+        FrameContainer:new{
+            bordersize = 0, padding = 0, background = done > 0 and (color or theme.blue) or theme.white,
+            radius = done > inner_h and radius or 0, kit.rect(done, inner_h),
+        },
+    }, { color = color or theme.blue, thickness = line, radius = radius })
 end
+
+function kit.rect(w, h) return require("ui/widget/rectspan"):new{ width = w, height = h } end
 
 --- Cover art fitted to the bottom left of w x h, or a typographic stand-in.
 function kit.cover(book, path, w, h)
@@ -211,7 +320,8 @@ end
 
 --- Full-screen base. Subclasses implement build(width, height) -> widget for
 -- the content area and call self:update() when their data changes.
--- `tab` puts the tab bar at the bottom; `title` with no tab adds a back bar;
+-- `tab` puts the header (heading() and subtitle(), or `title`) on top and the tab
+-- bar at the bottom; `title` with no tab adds a back bar;
 -- neither gives the whole page to build().
 kit.Screen = InputContainer:extend{ covers_fullscreen = true }
 
@@ -225,12 +335,27 @@ function kit.Screen:init()
     end
     if self.setup then self:setup() end
     self:layout()
+    if self.tab then self:tickClock() end
 end
+
+-- Keeps the header's clock right while this screen is the one on show.
+function kit.Screen:tickClock()
+    self.tick = function()
+        if UIManager:getTopmostVisibleWidget() == self and not require("apps/margin/app").asleep then
+            self:layout()
+            UIManager:setDirty(self, function() return "ui", self.head.dimen end)
+        end
+        UIManager:scheduleIn(61 - tonumber(os.date("%S")), self.tick)
+    end
+    UIManager:scheduleIn(61 - tonumber(os.date("%S")), self.tick)
+end
+function kit.Screen:onCloseWidget() if self.tick then UIManager:unschedule(self.tick) end end
 
 function kit.Screen:layout()
     local inner = self.dimen.w - 2 * theme.margin
     local head, foot = kit.v(0), kit.v(0)
     if self.tab then
+        head = kit.header(self, inner)
         foot = kit.tabs(self.dimen.w, self.tab)
     elseif self.title then
         head = kit.col{
@@ -278,39 +403,87 @@ function kit.Screen:onBack()
     return true
 end
 
-kit.TABS = { { "home", "Home" }, { "library", "Library" }, { "requests", "Requests" }, { "settings", "Settings" } }
+kit.TABS = { { "home", "Home" }, { "library", "Library" }, { "goals", "Goals" }, { "store", "Store" } }
 
 function kit.tabs(width, active)
-    local cell, height, bar = math.floor(width / #kit.TABS), theme.u(56), theme.u(3)
+    local cell, height, bar = math.floor((width - 2 * theme.margin) / #kit.TABS), theme.u(60), theme.u(3)
     local row = kit.row{}
     for _, tab in ipairs(kit.TABS) do
         local on = tab[1] == active
-        local text = kit.text(tab[2], on and "strong" or "body", { color = on and theme.black or theme.secondary })
         table.insert(row, kit.tap(kit.col{
-            align = "center",
-            kit.rule(text:getSize().w, on and theme.black or theme.white, bar),
-            CenterContainer:new{ dimen = Geom:new{ w = cell, h = height - bar }, text },
+            kit.rule(cell, on and theme.blue or theme.white, bar),
+            CenterContainer:new{ dimen = Geom:new{ w = cell, h = height - bar }, kit.col{
+                align = "center",
+                kit.icon("tab-" .. tab[1] .. (on and "-on" or ""), theme.u(22)),
+                kit.v(theme.u(2)),
+                kit.text(tab[2], "small", { color = on and theme.blue or theme.black }),
+            } },
         }, function()
             if not on then require("apps/margin/app"):go(tab[1]) end
         end))
     end
-    return kit.col{ kit.rule(width), row }
+    return kit.row{ kit.h(theme.margin), kit.col{ kit.rule(cell * #kit.TABS, theme.border, theme.u(1)), row, kit.v("s") } }
 end
 
---- Prev / "3 of 12" / next. Nothing when there is one page.
+--- A battery outline filled to `percent`.
+function kit.battery(percent)
+    local w, h, line = theme.u(20), theme.u(10), theme.hairline * 2
+    local gap = line
+    local room = w - 2 * (line + gap)
+    return kit.row{
+        kit.outline(LeftContainer:new{
+            dimen = Geom:new{ w = w - 2 * line, h = h - 2 * line },
+            kit.row{ kit.h(gap), kit.rule(math.floor(room * percent / 100), theme.black, h - 2 * (line + gap)) },
+        }, { thickness = line, radius = theme.u(3) }),
+        kit.rule(line, theme.black, math.floor(h / 2)),
+    }
+end
+
+--- The header of a tab: title over subtitle; status, search and menu on the right.
+function kit.header(screen, width)
+    local app = require("apps/margin/app")
+    local clock = require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
+    local percent = Device:getPowerDevice():getCapacity()
+    local status = kit.row{
+        kit.icon(require("ui/network/manager"):isConnected() and "wifi" or "wifi-off", theme.u(17)), kit.h("s"),
+        kit.battery(percent), kit.h("xs"),
+        kit.text(percent .. "%", "small"), kit.h("s"), kit.text(clock, "small"),
+    }
+    local right = kit.row{
+        kit.target(status, function() app:quick() end), kit.h("s"),
+        kit.target(kit.icon("search", theme.u(22)), function() app:search() end),
+        kit.target(kit.icon("menu", theme.u(22)), function() app:push(require("apps/margin/screens/settings"):new{}) end, nil, "right"),
+    }
+    local room = width - right:getSize().w - theme.gap.m
+    local left = kit.col{
+        kit.text(screen.heading and screen:heading() or screen.title, "title", { width = room }),
+        kit.text(screen.subtitle and screen:subtitle() or kit.today(), "small", { width = room }),
+    }
+    screen.head = kit.spread(width, left, right, theme.u(76))
+    return screen.head
+end
+
+function kit.today() return (os.date("%A, %d %B"):gsub(" 0", " ")) end
+
+--- A bold section heading with an optional quiet action at the right end.
+function kit.section(width, label, action, on_tap)
+    local right = kit.h(0)
+    if action then
+        right = kit.row{ kit.text(action, "body"), kit.h("xs"), kit.icon("forward", theme.u(14)) }
+        right = kit.target(right, on_tap, nil, "right")
+    end
+    return kit.spread(width, kit.text(label, "strong"), right, theme.touch)
+end
+
+--- "< 3 of 12 >". Nothing when there is one page.
 function kit.pager(width, page, pages, turn)
     if pages <= 1 then return kit.v(theme.touch) end
-    local dimen = Geom:new{ w = math.floor(width / 3), h = theme.touch }
-    local function side(label, enabled, step, Container)
-        return kit.tap(Container:new{ dimen = dimen:copy(),
-            kit.text(label, "small", { color = enabled and theme.black or theme.border }) },
-            function() if enabled then turn(step) end end)
+    local function side(icon, enabled, step)
+        return kit.target(enabled and kit.icon(icon) or kit.h(theme.u(20)), function() if enabled then turn(step) end end, theme.u(64))
     end
-    return kit.row{
-        side("Previous", page > 1, -1, LeftContainer),
-        CenterContainer:new{ dimen = dimen:copy(), kit.text(page .. " of " .. pages, "small", { color = theme.secondary }) },
-        side("Next", page < pages, 1, require("ui/widget/container/rightcontainer")),
-    }
+    return CenterContainer:new{ dimen = Geom:new{ w = width, h = theme.touch }, kit.row{
+        side("back", page > 1, -1), kit.text(page .. " of " .. pages, "body"), side("forward", page < pages, 1),
+    } }
 end
 
 --- How long ago a time was: "Just now", "5 min ago", "Today at 14:05", "12 Dec".

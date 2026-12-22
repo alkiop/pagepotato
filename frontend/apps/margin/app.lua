@@ -87,6 +87,26 @@ function App:back()
     self:refresh()
 end
 
+--- The header's search icon.
+function App:search() self:go("library", { search = true }) end
+
+--- The header's status icons: the few things worth reaching in one tap.
+function App:quick()
+    local last = self.service.store:ns("sync").last_sync_at
+    kit.sheet(function(width, sheet)
+        local function row(label, value, fn)
+            return kit.item(width, label, value, function() sheet:onClose(); fn() end)
+        end
+        local function page(name) return function() self:push(require("apps/margin/screens/" .. name):new{}) end end
+        return kit.col{
+            row("Sync now", self.syncing and "Syncing" or self.sync_error and "Last sync failed" or kit.ago(last),
+                function() self:sync("manual") end),
+            row("Wi-Fi", nil, page("settings_wifi")),
+            row("All settings", nil, page("settings")),
+        }
+    end)
+end
+
 --- Tells the visible screen its data changed. Pushed screens that show books set `live`.
 function App:refresh()
     local top = self.stack[#self.stack]
