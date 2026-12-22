@@ -905,10 +905,19 @@ class Handler(BaseHTTPRequestHandler):
         ko = STATE.ko
         book = body["books"][0]
         stored = ko["annotations"].setdefault(book["hash"], {})
+        present = {entry["k"] for entry in book.get("keys", [])}
+        gone = [dt for dt, a in stored.items()
+                if hashlib.md5((dt + "|" + a["pos0"]).encode()).hexdigest() not in present]
+        offered = []
+        if book.get("sidecarState") == "new":  # a fresh copy: nothing was deleted there, it gets everything again
+            offered = [dict(stored[dt], serverId=9000 + i, version=1) for i, dt in enumerate(gone)]
+        elif book.get("keysComplete"):
+            for dt in gone:
+                del stored[dt]
         for change in book.get("changes", []):
             stored[change["datetime"]] = change
         injected = ko["inject"].get(book["hash"], {})
-        to_apply = {"add": injected.get("add", []), "edit": [], "delete": []}
+        to_apply = {"add": injected.get("add", []) + offered, "edit": [], "delete": []}
         b = STATE.book_by_hash(book["hash"])
         if not b:
             return self.send(200, {"results": [], "unmatched": [book["hash"]]})
