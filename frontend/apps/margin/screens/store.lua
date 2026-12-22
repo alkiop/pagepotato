@@ -1,3 +1,9 @@
+--[[-- Discover (the library's own books), and requests for the ones it lacks. ]]
+
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Geom = require("ui/geometry")
+local LeftContainer = require("ui/widget/container/leftcontainer")
+local Library = require("apps/margin/screens/library")
 local Service = require("apps/margin/bookorbit/requests")
 local UIManager = require("ui/uimanager")
 local app = require("apps/margin/app")
@@ -122,12 +128,12 @@ local function search(query)
 end
 
 ---------------------------------------------------------------------------
--- My requests
+-- The tab
 ---------------------------------------------------------------------------
 
-local Requests = kit.Screen:extend{ tab = "requests", page = 1, turn = turn }
+local Store = kit.Screen:extend{ tab = "store", title = "Store", page = 1, turn = turn, segment = "discover" }
 
-function Requests:setup()
+function Store:setup()
     if not app.books:reachable() then return end
     self.fetch = function()
         self.fetch = nil
@@ -139,12 +145,13 @@ function Requests:setup()
     UIManager:scheduleIn(0.2, self.fetch)
 end
 
-function Requests:onCloseWidget()
+function Store:onCloseWidget()
+    kit.Screen.onCloseWidget(self)
     if self.fetch then UIManager:unschedule(self.fetch) end
 end
 
 --- Runs a change on the server, then shows the request as it answered.
-function Requests:change(item, message, fn)
+function Store:change(item, message, fn)
     local ok, err = app:busy(message, fn)
     if not ok then return complain(err) end
     local items = {}
@@ -155,7 +162,7 @@ function Requests:change(item, message, fn)
     self:update()
 end
 
-function Requests:tapped(item)
+function Store:tapped(item)
     local requests = app.service.requests
     if item.queued then
         return kit.ask(by(item) .. " has not been sent yet. Potato sends it at the next sync.", {
@@ -190,7 +197,7 @@ function Requests:tapped(item)
     end
 end
 
-function Requests:items()
+function Store:items()
     local items = {}
     for _, entry in ipairs((app.service.outbox:entries())) do
         if entry.kind == "request" then
@@ -202,27 +209,79 @@ function Requests:items()
     return items
 end
 
-function Requests:build(width, height)
+--- Looks like a field, opens the keyboard.
+local function searchField(width, hint, on_tap)
+    local line = theme.u(1)
+    local height = theme.u(42)
+    return kit.tap(kit.outline(LeftContainer:new{
+        dimen = Geom:new{ w = width - 2 * line, h = height - 2 * line },
+        kit.row{ kit.h("m"), kit.icon("search"), kit.h("s"), kit.text(hint, "body", { color = theme.secondary }) },
+    }, { radius = math.floor(height / 2) }), on_tap)
+end
+
+function Store:build(width, height)
     local head = kit.col{
-        kit.spread(width, kit.text("Requests", "title"), kit.h(0), theme.u(72)),
-        kit.tap(kit.col{
-            kit.spread(width, kit.row{
-                kit.icon("search"), kit.h("s"),
-                kit.text("Find a book to request", "body", { color = theme.secondary }),
-            }, kit.h(0), theme.touch),
-            kit.rule(width, theme.black, theme.u(1)),
-        }, function()
-            kit.prompt({ hint = "Title or ISBN", action = "Search" }, search)
-        end),
-        kit.v("l"),
+        CenterContainer:new{
+            dimen = Geom:new{ w = width, h = theme.touch },
+            kit.segment({ { "discover", "Discover" }, { "requests", "Requests" } }, self.segment, function(segment)
+                self.segment, self.page = segment, 1
+                self:update()
+            end, math.floor(width * 0.7)),
+        },
+        kit.v("m"),
+        self.segment == "discover"
+            and searchField(width, "Search your library", Library.find)
+            or searchField(width, "Find a book to request", function()
+                kit.prompt({ hint = "Title or ISBN", action = "Search" }, search)
+            end),
+        kit.v("m"),
     }
+    return kit.col{ head, self[self.segment](self, width, height - head:getSize().h) }
+end
+
+function Store:discover(width)
+    local books = app.books:discover()
+    if #books == 0 then
+        return kit.para("Books from your library show up here after a sync.", "body", width)
+    end
+    local columns, gap = 4, theme.gap.m
+    local w = math.floor((width - (columns - 1) * gap) / columns)
+    local shown = { unpack(books, 1, columns) }
+    app.books:fetchCovers(shown, function() self:update() end)
+    local shelf = kit.row{ align = "top" }
+    for i, book in ipairs(shown) do
+        if i > 1 then table.insert(shelf, kit.h(gap)) end
+        local function details() app:push(require("apps/margin/screens/book"):new{ book = book }) end
+        table.insert(shelf, kit.col{
+            kit.tap(kit.col{
+                kit.cover(book, app.books:coverPath(book), w, math.floor(w * 1.5)),
+                kit.v("s"),
+                kit.text(book.title, "caption", { width = w }),
+            }, details, function() require("apps/margin/screens/book").menu(book) end),
+            kit.pill(book.path and "On device" or "Get", function()
+                if book.path then return app:open(book) end
+                app:download(book)
+                app:refresh()
+            end, { width = w, color = not book.path and theme.blue or nil }),
+        })
+    end
+    return kit.col{
+        kit.section(width, "Discover", "See all", function()
+            Library.open("Discover", { books = function() return app.books:discover() end })
+        end),
+        kit.v("s"),
+        shelf,
+    }
+end
+
+function Store:requests(width, height)
     local items = self:items()
     if self.problem or #items == 0 then
-        return kit.col{ head, kit.para(self.problem or
-            "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "prose", width) }
+        return kit.para(self.problem or
+            "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "body", width)
     end
-    local label = kit.col{ kit.text("My requests", "strong"), kit.v("s") }
-    return kit.col{ head, label, pagedRows(self, items, width, height - head:getSize().h - label:getSize().h, function(item, row_h)
+    local label = kit.section(width, "My requests")
+    return kit.col{ label, pagedRows(self, items, width, height - label:getSize().h, function(item, row_h)
         return kit.entry(width, row_h, {
             title = item.title, subtitle = table.concat(item.authors or {}, ", "),
             right = item.queued and "Not sent yet" or STATUS[item.margin_state],
@@ -230,4 +289,4 @@ function Requests:build(width, height)
     end) }
 end
 
-return Requests
+return Store

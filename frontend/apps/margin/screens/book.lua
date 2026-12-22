@@ -73,7 +73,7 @@ function Book:turn(step)
 end
 
 function Book:head(book, width)
-    local cover_w = math.floor(width * 0.42)
+    local cover_w = math.floor(width * 0.36)
     local cover_h = math.floor(cover_w * 1.5)
     local text_w = width - cover_w - theme.gap.l
     local gray = { lines = 2, color = theme.secondary }
@@ -99,11 +99,11 @@ function Book:head(book, width)
         table.insert(bottom, kit.progress(text_w, book.percent))
         table.insert(bottom, kit.v("m"))
     end
-    table.insert(bottom, book.path and kit.button("Read", function() app:open(book) end, text_w)
+    table.insert(bottom, book.path and kit.button(book.percent > 0 and not book.finished and "Resume" or "Read", function() app:open(book) end, nil, "play")
         or kit.button("Download", function()
             app:download(book)
             app:refresh()
-        end, text_w))
+        end, nil, "download"))
 
     local filler = math.max(0, cover_h - top:getSize().h - bottom:getSize().h)
     return kit.row{

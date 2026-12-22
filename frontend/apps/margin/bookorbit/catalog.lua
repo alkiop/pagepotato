@@ -36,6 +36,11 @@ function Catalog:dashboard()
     return self:get("/dashboard")
 end
 
+--- A dozen library books picked by the server, new ones on every call: { discover = { book, ... } }.
+function Catalog:discover()
+    return self:get("/dashboard/discover")
+end
+
 function Catalog:dashboardSection(section_type)
     return self:get("/dashboard/sections/" .. Url.encode(section_type))
 end

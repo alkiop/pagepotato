@@ -68,6 +68,12 @@ function Books:refresh()
     local collections
     collections, err = self:pullCollections()
     if collections then self.index:replace("collections", collections) end
+    local shelf = self.service.catalog:discover()
+    if shelf then
+        local ids = {}
+        for i, book in ipairs(shelf.discover or {}) do ids[i] = book.id end
+        self.index:replace("discover", ids)
+    end
     self.index:save()
     if not collections then return nil, err end
     return #items
@@ -263,12 +269,13 @@ local function sortBooks(books, order)
     return books
 end
 
---- opts: filter = device|finished|reading, sort, q, series, ids (set of book ids).
+--- opts: filter = device|cloud|finished|reading, sort, q, series, ids (set of book ids).
 function Books:list(opts)
     opts = opts or {}
     local out, q = {}, opts.q and lower(opts.q)
     for _, item in ipairs(self:all()) do
         local keep = (opts.filter ~= "device" or item.path)
+            and (opts.filter ~= "cloud" or not item.path)
             and (opts.filter ~= "finished" or item.finished)
             and (opts.filter ~= "reading" or (item.percent > 0 and not item.finished))
             and (not opts.series or item.seriesName == opts.series)
@@ -278,6 +285,14 @@ function Books:list(opts)
         if keep then table.insert(out, item) end
     end
     return sortBooks(out, opts.sort or "recent")
+end
+
+--- The server's picks as of the last sync, in its order.
+function Books:discover()
+    local by_id, out = {}, {}
+    for _, item in ipairs(self:all()) do by_id[item.id] = item end
+    for _, id in ipairs(self.index:ns("discover")) do table.insert(out, by_id[id]) end
+    return out
 end
 
 --- { title, count, ids (a set) } per collection, by name. Works offline.
