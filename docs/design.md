@@ -4,6 +4,8 @@ The app should read like a well-set book page, not like an app. Whitespace and t
 
 Panel: 1264 x 1680, 300 ppi, Kaleido 3 (16 grays; colour at half resolution, so UI chrome never relies on it). Portrait.
 
+**Reference: Kindle and Kobo.** When a layout question isn't answered here, do what a current Kindle Paperwhite or Kobo Libra does, then remove something. Literata stands in for Bookerly, which is Amazon's and can't be shipped; if the owner puts Bookerly files in the device's `fonts` folder, the reader offers it and it becomes the default reading face.
+
 ## Rules
 
 1. **Two typefaces, two jobs.** Literata (serif) is for books and screen titles: anything an author wrote, or the name of the place you are in. Source Sans 3 is for the machine: labels, status, controls. Never swap them.
