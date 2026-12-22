@@ -43,6 +43,7 @@ return {
     touch = u(44),
     gap = { xs = u(4), s = u(8), m = u(16), l = u(28), xl = u(48) },
     style = {
+        display = { SLAB_BOLD, 38 }, -- the one line of a first-run page
         title = { SLAB_BOLD, 28 },
         book_l = { SLAB_BOLD, 22 },
         book_m = { SLAB_BOLD, 18 },
