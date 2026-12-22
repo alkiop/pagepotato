@@ -72,6 +72,7 @@ describe("Margin BookOrbit outbox", function()
         assert.are.equal(1, report.blocked)
         assert.are.equal(1, report.failed)
         assert.are.equal(env.clock.t + 7200, svc.outbox:get("b").next_at)
+        assert.are.equal("invalid_request", svc.outbox:get("a").error.kind) -- what the Store tells the reader
     end)
 
     it("stops the drain on an auth error", function()

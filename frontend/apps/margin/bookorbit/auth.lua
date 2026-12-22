@@ -97,6 +97,12 @@ function Auth:validateAll()
             message = "API key lacks permission: " .. table.concat(result.key.missing_permissions, ", "),
         })
     end
+    -- auth/me doesn't say whether a key may write. Asking about any book does: BookOrbit wants write access for it.
+    if result.key and not result.key_error then
+        local answer, err = self.ctx.http:call("POST", "/book-requests/availability",
+            { auth = "key", body = { items = { { title = "Potato", mediaKind = "ebook" } } } })
+        if not answer and err.code == "API_KEY_READ_ONLY" then result.key_error = err end
+    end
     result.ok = result.key ~= nil and result.key_error == nil
         and result.koreader ~= nil and result.koreader_error == nil
         and result.server_error == nil

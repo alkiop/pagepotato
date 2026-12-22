@@ -11,7 +11,7 @@ local FIELDS = {
     { "server", "Server address", hint = "books.example.com",
         note = "The address you open BookOrbit with." },
     { "api_key", "API key", hint = "bok_", lines = 2,
-        note = "In BookOrbit, open your account settings and make an API key. It lets you search for and request books." },
+        note = "In BookOrbit, open your account settings and make an API key with Read and write access, the book requests permission and no expiry. It lets you search for and request books." },
     { "ko_username", "Sync username",
         note = "The login another e-reader uses to sync with BookOrbit. It is separate from your BookOrbit account." },
     { "ko_password", "Sync password", secret = true, note = "The password that goes with the sync username." },

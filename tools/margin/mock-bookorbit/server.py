@@ -36,6 +36,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 API_KEY = "bok_" + "a" * 49
+# key -> user id, can write, permissions. The default key, a read-only one, one without the permission, and another reader's.
+KEYS = {API_KEY: (1, True, ["book_request_access"]), "bok_" + "r" * 49: (1, False, ["book_request_access"]),
+        "bok_" + "n" * 49: (1, True, []), "bok_" + "b" * 49: (2, True, ["book_request_access"])}
+USERS = {1: ("ann", "Ann Reader"), 2: ("bob", "Bob Reader")}
 KO_USER = "reader"
 KO_KEY = hashlib.md5(b"correct horse").hexdigest()
 DOWNLOAD_VARIANT_ETAG = '"v1"'
@@ -588,7 +592,8 @@ class Handler(BaseHTTPRequestHandler):
             key = token[7:] if token.startswith("Bearer ") else self.headers.get("X-Api-Key")
             if self.headers.get("Authorization") and self.headers.get("X-Api-Key"):
                 return False
-            return key == API_KEY
+            self.user, self.can_write, self.permissions = KEYS.get(key, (None, False, []))
+            return self.user
         return self.headers.get("x-auth-user") == KO_USER and self.headers.get("x-auth-key") == KO_KEY
 
     def dispatch(self):
@@ -651,9 +656,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- general /api/v1 routes (API key) --------------------------------
     def general(self, path, query, body):
+        if self.command != "GET" and not self.can_write:
+            return self.error(403, "This API key is read-only", "API_KEY_READ_ONLY")
+        if path.startswith("/book-requests") and "book_request_access" not in self.permissions:
+            return self.error(403, "Missing permission: book_request_access")
+        username, name = USERS[self.user]
         if path == "/auth/me":
-            return self.send(200, {"id": 1, "username": "ann", "name": "Ann Reader", "isSuperuser": False,
-                                   "permissions": ["book_request_access"], "authenticationMethod": "api_key", "settings": STATE.settings})
+            return self.send(200, {"id": self.user, "username": username, "name": name, "isSuperuser": False,
+                                   "permissions": self.permissions, "authenticationMethod": "api_key", "settings": STATE.settings})
         if path == "/users/me/settings" and self.command == "PATCH":
             STATE.settings.update(body["settings"])  # shallow, like the real server
             return self.send(200, {"id": 1, "username": "ann", "name": "Ann Reader", "settings": STATE.settings})

@@ -64,6 +64,12 @@ describe("Margin account", function()
         assert.are.equal("api_key", wrong({ api_key = "bok_wrong" }))
         key_answer = { status = 200, body = { name = "Ann", permissions = {} } }
         assert.are.equal("api_key", wrong())
+        fake:on("POST", "/api/v1/book%-requests/availability", function()
+            return { status = 403, body = { message = "This API key is read-only", errorCode = "API_KEY_READ_ONLY" } }
+        end)
+        key_answer = { status = 200, body = { name = "Ann", permissions = { "book_request_access" } } }
+        assert.are.equal("api_key", wrong())
+        fake:replace("POST", "/api/v1/book%-requests/availability", function() return { status = 200, body = { {} } } end)
         key_answer = { status = 200, body = { name = "Ann", permissions = { "book_request_access" } } }
         ko_answer = { status = 401, body = {} }
         assert.are.equal("ko_password", wrong({ ko_password = "wrong" }))

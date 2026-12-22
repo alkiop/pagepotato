@@ -141,6 +141,7 @@ function Outbox:drain(opts)
                 err = err or Errors.new("invalid_response", { message = "handler returned nothing" })
                 entry.attempts = (entry.attempts or 0) + 1
                 entry.last_error = tostring(err)
+                entry.error = { kind = err.kind, code = err.code }
                 entry.last_attempt_at = now
                 if Errors.isAuth(err) then
                     entry.next_at = now + self:retryDelay(entry.attempts)

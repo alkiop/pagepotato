@@ -13,8 +13,13 @@ local theme = require("apps/margin/theme")
 local STATUS = { pending = "Pending", approved = "Approved", fulfilled = "Fulfilled", declined = "Declined" }
 
 local function explain(err)
-    if err and err.kind == "forbidden" then
-        return "Your BookOrbit account isn't allowed to request books. An administrator can change that."
+    local kind = err and err.kind
+    if err and err.code == "SUBMIT_DESTINATION_REQUIRED" then
+        return "BookOrbit doesn't know which library requested books go in. An administrator can choose one in its request settings."
+    elseif kind == "forbidden" then
+        return "Your BookOrbit account or API key isn't allowed to do this. An administrator can change that."
+    elseif kind == "invalid_request" then
+        return "BookOrbit didn't accept this request."
     end
     return app.explain(err)
 end
@@ -174,7 +179,8 @@ end
 function Store:tapped(item)
     local requests = app.service.requests
     if item.queued then
-        return kit.ask(by(item) .. " has not been sent yet. Potato sends it at the next sync.", {
+        return kit.ask(by(item) .. (item.error and " couldn't be sent. " .. explain(item.error) .. "\n\nPotato tries again when you tap Sync now."
+            or " has not been sent yet. Potato sends it at the next sync."), {
             { "Remove", function()
                 app.service.outbox:remove(item.queued)
                 self:update()
@@ -211,7 +217,7 @@ function Store:items()
     for _, entry in ipairs((app.service.outbox:entries())) do
         if entry.kind == "request" then
             local body = entry.payload.body
-            table.insert(items, { title = body.title, authors = body.authors, queued = entry.key })
+            table.insert(items, { title = body.title, authors = body.authors, queued = entry.key, error = entry.blocked and entry.error })
         end
     end
     for _, item in ipairs(app.books:requests()) do table.insert(items, item) end

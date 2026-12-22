@@ -42,12 +42,15 @@ end
 local function fail(field, message) return nil, { field = field, message = message } end
 
 local function explain(err, field, rejected)
+    if err.code == "API_KEY_READ_ONLY" then
+        return fail(field, "This key can only read. In BookOrbit, make a key with Read and write access and the book requests permission.")
+    end
     if err.kind == "auth" or err.kind == "api_key" then return fail(field, rejected) end
     if err.kind == "sync_disabled" then
         return fail(field, "Syncing is turned off for this login. Turn it on in BookOrbit, then try again.")
     end
     if err.kind == "forbidden" and field == "api_key" then
-        return fail(field, "This API key isn't allowed to request books. Give it that permission in BookOrbit, or make a new key.")
+        return fail(field, "This API key isn't allowed to request books. In BookOrbit, make a key with Read and write access and the book requests permission.")
     end
     if err.kind == "rate_limited" then
         local minutes = math.max(1, math.ceil((err.retry_after or 60) / 60))
