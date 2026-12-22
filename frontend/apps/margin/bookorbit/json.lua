@@ -18,6 +18,8 @@ Json.__index = Json
 local function scrub(value, null)
     if value == null then return nil end
     if type(value) == "table" then
+        -- rapidjson marks [] as an array for good: names put in it later would be saved as [] again.
+        if next(value) == nil then setmetatable(value, nil) end
         for key, item in pairs(value) do
             value[key] = scrub(item, null)
         end
