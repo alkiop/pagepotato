@@ -100,8 +100,20 @@ end
 function kit.v(size) return VerticalSpan:new{ width = theme.gap[size] or size } end
 function kit.h(size) return HorizontalSpan:new{ width = theme.gap[size] or size } end
 
-function kit.col(items) items.align = items.align or "left"; return VerticalGroup:new(items) end
-function kit.row(items) items.align = items.align or "center"; return HorizontalGroup:new(items) end
+-- Measuring a group and then adding to it is normal here; the stock groups keep
+-- the old measurements and crash when painted.
+local function growing(Group)
+    local Growing = Group:extend{}
+    function Growing:getSize()
+        if self._offsets and #self._offsets ~= #self then self:resetLayout() end
+        return Group.getSize(self)
+    end
+    return Growing
+end
+local Column, Row = growing(VerticalGroup), growing(HorizontalGroup)
+
+function kit.col(items) items.align = items.align or "left"; return Column:new(items) end
+function kit.row(items) items.align = items.align or "center"; return Row:new(items) end
 
 function kit.rule(width, color, thickness)
     if color and not Blitbuffer.isColor8(color) then

@@ -56,7 +56,7 @@ function Panel:read()
 end
 
 function Panel:look()
-    if self:read() and UIManager:isTopLevelWidget(self.screen) then self.screen:update() end
+    if self:read() and UIManager:getTopmostVisibleWidget() == self.screen then self.screen:update() end
     UIManager:scheduleIn(POLL, self.poll)
 end
 
