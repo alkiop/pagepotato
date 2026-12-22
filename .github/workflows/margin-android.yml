@@ -17,6 +17,9 @@ on:
       - "**"
     tags-ignore:
       - "**"
+    paths-ignore: # nothing in the APK changes
+      - 'docs/**'
+      - '*.md'
   pull_request:
   workflow_call: # margin-upstream.yml
     inputs:
@@ -113,6 +116,16 @@ jobs:
           path: ccache
           key: margin-ccache-${{ env.ANDROID_ARCH }}-${{ github.sha }}
           restore-keys: margin-ccache-${{ env.ANDROID_ARCH }}-
+
+      - name: Cache Gradle downloads
+        # Maven Central rate-limits the runners (HTTP 429).
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: margin-gradle-${{ env.ANDROID_ARCH }}-${{ hashFiles('platform/android/luajit-launcher/**/*.gradle', 'platform/android/luajit-launcher/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: margin-gradle-${{ env.ANDROID_ARCH }}-
 
       - name: Start build container
         run: |
