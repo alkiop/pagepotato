@@ -31,6 +31,18 @@ describe("Margin BookOrbit outbox", function()
         assert.are.equal(0, report.remaining)
     end)
 
+    it("never drops entries, nor a change queued during its own replay", function()
+        for i = 1, 1001 do svc.outbox:enqueue("test", "k" .. i, { n = i }) end
+        assert.are.equal(1001, (svc.outbox:count()))
+        svc.outbox:register("late", function(payload)
+            if payload.n == 1 then svc.outbox:enqueue("late", "x", { n = 2 }) end
+            return true
+        end)
+        svc.outbox:enqueue("late", "x", { n = 1 })
+        svc.outbox:drain()
+        assert.are.equal(2, svc.outbox:get("x").payload.n)
+    end)
+
     it("backs off transient failures, then blocks after the maximum attempts", function()
         svc.outbox:enqueue("test", "a", { n = 1 })
         for _ = 1, Outbox.MAX_ATTEMPTS do table.insert(outcomes, Errors.new("network")) end
@@ -207,6 +219,9 @@ describe("Margin BookOrbit sync", function()
         assert.is_true(report.progress.sent)
         assert.truthy(report.book.annotations)
         assert.truthy(report.book.states)
+        -- Nothing newer than the pushed position: the sweep does not send it again.
+        assert(svc.sync:sweep())
+        assert.are.equal(0, fake:count("POST", "/api/v1/koreader/plugin/progress"))
     end)
 
     it("refuses to sweep offline or on a server that is too old", function()

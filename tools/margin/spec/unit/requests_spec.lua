@@ -13,7 +13,7 @@ local function sse(events)
 end
 
 describe("Margin BookOrbit requests", function()
-    local fake, svc, env, items
+    local fake, svc, items
 
     before_each(function()
         fake = FakeTransport.new()
@@ -25,7 +25,7 @@ describe("Margin BookOrbit requests", function()
         fake:on("GET", "/api/v1/book%-requests", function(req)
             return { status = 200, body = { items = items, total = #items, query = req.query } }
         end)
-        svc, env = Build.service({ transport = fake })
+        svc = Build.service({ transport = fake })
     end)
 
     it("maps BookOrbit statuses to Margin's four states", function()
@@ -78,22 +78,15 @@ describe("Margin BookOrbit requests", function()
         assert.are.equal(1, #result.candidates)
 
         fake:replace("GET", "/api/v1/metadata%-fetch/stream", function()
-            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }) }, cut = true }
+            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }) }, cut = "closed" }
         end)
         local _, err = svc.requests:search({ title = "A" })
         assert.are.equal("network", err.kind)
 
-        local clock_hits = 0
         fake:replace("GET", "/api/v1/metadata%-fetch/stream", function()
-            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }), ": keepalive\n" } }
+            return { status = 200, chunks = { sse({ { data = '{"provider":"a","providerId":"1","title":"A"}' } }) }, cut = "timeout" }
         end)
-        local real_monotonic = env.clock.monotonic
-        env.clock.monotonic = function()
-            clock_hits = clock_hits + 1
-            return env.clock.t + (clock_hits > 2 and 1000 or 0)
-        end
         result = assert(svc.requests:search({ title = "A" }))
-        env.clock.monotonic = real_monotonic
         assert.is_true(result.timed_out)
         assert.are.equal(1, #result.candidates)
         assert.is_nil(svc.requests:search({ title = "  " }))

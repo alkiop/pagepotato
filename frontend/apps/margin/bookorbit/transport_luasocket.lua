@@ -93,6 +93,8 @@ function Transport:request(req)
         if sink_err and type(status) == "string" and status == sink_err then
             return nil, "aborted: " .. tostring(sink_err)
         end
+        -- LuaSec reports a read that timed out this way (see socketutil.lua).
+        if status == "wantread" or status == "wantwrite" then return nil, "timeout" end
         return nil, tostring(status or "network error")
     end
     if type(status) ~= "number" then

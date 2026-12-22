@@ -55,20 +55,37 @@ end
 --- Applies one acknowledged batch to the watermark. A full batch may have been
 -- cut inside a one-second group, so the watermark backs off a second and the
 -- rest comes next round (duplicates are server-side no-ops).
+-- `rows` are as read, before cleaning, so dropped rows do not make a full batch
+-- look like the last one.
 -- Returns true when another batch should follow.
-function Stats.applyAck(book, events, body, hash, batch_size, old_watermark)
+function Stats.applyAck(book, rows, body, hash, batch_size, old_watermark)
     local server_watermark = old_watermark
     for _, result in ipairs(body.results or {}) do
         if result.hash == hash and result.watermark then server_watermark = result.watermark end
     end
-    if #events == batch_size then
-        local next_watermark = events[#events].startTime - 1
+    if #rows == batch_size then
+        local next_watermark = (tonumber(rows[#rows].startTime) or 0) - 1
         if next_watermark <= old_watermark then next_watermark = server_watermark end
         book.statsWatermark = next_watermark
         return true
     end
     book.statsWatermark = server_watermark
     return false
+end
+
+--- Reads the next batch, stepping over full batches without one usable row
+-- (they would otherwise hold the watermark back forever).
+-- Returns the clean events and the rows they came from.
+function Stats:nextBatch(book, read_events)
+    for _ = 1, Stats.MAX_BATCHES_PER_BOOK do
+        local watermark = book.statsWatermark or 0
+        local rows = read_events(watermark, Stats.BATCH) or {}
+        local events = cleanEvents(rows)
+        if #events > 0 or #rows < Stats.BATCH then return events, rows end
+        book.statsWatermark = math.max(watermark + 1, (tonumber(rows[#rows].startTime) or 0) - 1)
+        self.ctx.store:markDirty()
+    end
+    return {}, {}
 end
 
 --- Uploads one book's new events.
@@ -81,9 +98,9 @@ function Stats:upload(opts)
     local book = self:bookState(hash)
     local uploaded, batches = 0, 0
     for _ = 1, Stats.MAX_BATCHES_PER_BOOK do
-        local watermark = book.statsWatermark or 0
-        local events = cleanEvents(opts.read_events(watermark, Stats.BATCH))
+        local events, rows = self:nextBatch(book, opts.read_events)
         if #events == 0 then break end
+        local watermark = book.statsWatermark or 0
         local upload = { hash = hash, events = events }
         if opts.book_file_id then upload.bookFileId = opts.book_file_id end
         local body, err = self.ctx.http:call("POST", "/koreader/plugin/page-stats", {
@@ -102,7 +119,7 @@ function Stats:upload(opts)
         end
         uploaded = uploaded + #events
         batches = batches + 1
-        local more = Stats.applyAck(book, events, body, hash, Stats.BATCH, watermark)
+        local more = Stats.applyAck(book, rows, body, hash, Stats.BATCH, watermark)
         self.ctx.store:markDirty()
         if not more then break end
     end

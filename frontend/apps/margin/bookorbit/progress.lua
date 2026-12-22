@@ -122,6 +122,13 @@ function Progress:push(hash, percentage, progress, timestamp)
     })
 end
 
+--- Remembers the newest position sent, so a sweep does not resend it.
+function Progress:markPushed(hash, timestamp)
+    local book = self.ctx.sync:bookState(hash)
+    book.progressPushedAt = math.max(book.progressPushedAt or 0, timestamp)
+    self.ctx.store:markDirty()
+end
+
 --- Pushes now, or queues for later when the push fails transiently.
 -- Returns { sent = true } | { queued = true, error = Error } | nil, Error.
 function Progress:pushOrQueue(hash, percentage, progress, timestamp)
@@ -131,7 +138,11 @@ function Progress:pushOrQueue(hash, percentage, progress, timestamp)
     if online then
         local body, err = self:push(hash, percentage, progress, timestamp)
         if body then
-            self.ctx.outbox:remove("progress:" .. hash)
+            self:markPushed(hash, timestamp)
+            local queued = self.ctx.outbox:get("progress:" .. hash)
+            if queued and (queued.payload.timestamp or 0) <= timestamp then
+                self.ctx.outbox:remove(queued.key)
+            end
             return { sent = true }
         end
         if not err.transient then return nil, err end
@@ -185,6 +196,7 @@ function Progress:replay(item)
     end
     local body, push_err = self:push(item.hash, item.percentage, item.progress, item.timestamp)
     if not body then return nil, push_err end
+    self:markPushed(item.hash, item.timestamp or 0)
     return true
 end
 

@@ -64,6 +64,24 @@ describe("Margin BookOrbit reading sessions", function()
         assert.are.equal(86400, uploads[1].events[1].durationSeconds)
     end)
 
+    it("steps over full batches of unusable rows", function()
+        local rows = {}
+        for i = 1, 1100 do table.insert(rows, { page = 1, startTime = 1700000000 + i, durationSeconds = 1, totalPages = 0 }) end
+        -- More than a whole batch within one second.
+        for _ = 1, 600 do table.insert(rows, { page = 1, startTime = 1700005000, durationSeconds = 1, totalPages = 0 }) end
+        for i = 1, 3 do table.insert(rows, { page = i, startTime = 1700010000 + i, durationSeconds = 1, totalPages = 9 }) end
+        local function read(watermark, limit)
+            local found = {}
+            for _, row in ipairs(rows) do
+                if row.startTime > watermark and #found < limit then table.insert(found, row) end
+            end
+            return found
+        end
+        local result = assert(svc.stats:upload({ hash = HASH, read_events = read }))
+        assert.are.equal(3, result.uploaded)
+        assert.are.equal(1700010003, svc.stats:bookState(HASH).statsWatermark)
+    end)
+
     it("marks unmatched books", function()
         fake:replace("POST", "/api/v1/koreader/plugin/page%-stats", function()
             return { status = 200, body = { results = {}, unmatched = { HASH } } }

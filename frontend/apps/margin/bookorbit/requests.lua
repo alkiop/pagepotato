@@ -101,9 +101,6 @@ function Requests:search(query, opts)
     local stopped_by_caller = false
     local parse_errors = 0
     local json = self.ctx.json
-    local clock = self.ctx.clock
-    local idle_deadline = clock.monotonic() + (opts.idle_timeout or Requests.SEARCH_IDLE_TIMEOUT)
-    local timed_out = false
 
     local parser = Sse.new(function(event)
         if event.event == "provider-status" then
@@ -142,12 +139,6 @@ function Requests:search(query, opts)
         },
         timeout = { block = opts.idle_timeout or Requests.SEARCH_IDLE_TIMEOUT, total = opts.timeout or Requests.SEARCH_TIMEOUT },
         sink = function(chunk)
-            local now = clock.monotonic()
-            if now > idle_deadline then
-                timed_out = true
-                return nil, "timeout"
-            end
-            idle_deadline = now + (opts.idle_timeout or Requests.SEARCH_IDLE_TIMEOUT)
             if not parser:feed(chunk) then return nil, "stopped" end
             return true
         end,
@@ -158,8 +149,8 @@ function Requests:search(query, opts)
         if stopped_by_caller then
             return { candidates = candidates, providers = statuses, complete = false, stopped = true }
         end
-        -- A stream cut by the total timeout still has whatever arrived.
-        if (err.kind == "timeout" or timed_out) and #candidates > 0 then
+        -- A stream cut by the idle or total timeout still has whatever arrived.
+        if err.kind == "timeout" and #candidates > 0 then
             return { candidates = candidates, providers = statuses, complete = false, stopped = false, timed_out = true }
         end
         return nil, err

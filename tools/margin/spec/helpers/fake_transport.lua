@@ -107,7 +107,7 @@ function FakeTransport:request(req)
                         local ok, err = req.sink(chunk)
                         if not ok then return nil, "aborted: " .. tostring(err) end
                     end
-                    if response.cut then return nil, "closed" end
+                    if response.cut then return nil, response.cut end
                     return { status = response.status or 200, headers = headers }
                 end
                 return { status = response.status or 200, headers = headers, body = body }

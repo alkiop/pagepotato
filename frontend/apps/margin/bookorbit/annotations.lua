@@ -532,6 +532,7 @@ function Annotations:applyToList(list, to_apply)
             table.remove(list, index)
             touched = touched + 1
         end
+        -- Not here means already deleted; ack either way, like the official plugin.
         table.insert(deleted, { serverId = entry.serverId, status = "applied" })
     end
     return applied, deleted, stamps, touched

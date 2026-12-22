@@ -5,7 +5,8 @@ CLAUDE.md section 8: everything works on downloaded books, changes queue
 locally and replay on reconnect. Each operation has a coalescing key
 (progress:<hash>, request:<provider>:<id>, ...): queuing a newer change for the
 same key replaces the older one, so the outbox holds only the latest intent per
-book and the replay is idempotent. Handlers decide what "already done" means
+book and the replay is idempotent. That also bounds its size, so nothing is
+dropped to make room. Handlers decide what "already done" means
 (progress: the server holds something newer; requests: the request exists).
 
 Failures are retried with exponential backoff and, after max_attempts, parked
@@ -27,7 +28,6 @@ Outbox.__index = Outbox
 Outbox.MAX_ATTEMPTS = 5
 Outbox.RETRY_BASE_DELAY = 60
 Outbox.RETRY_MAX_DELAY = 3600
-Outbox.MAX_ENTRIES = 1000
 
 function Outbox.new(ctx)
     return setmetatable({ ctx = ctx, handlers = {} }, Outbox)
@@ -64,14 +64,6 @@ function Outbox:enqueue(kind, key, payload)
             return existing
         end
         table.remove(entries, index)
-    end
-    if #entries >= Outbox.MAX_ENTRIES then
-        -- Drop the oldest blocked entry first, else the oldest one.
-        local victim = 1
-        for i, entry in ipairs(entries) do
-            if entry.blocked then victim = i break end
-        end
-        table.remove(entries, victim)
     end
     state.seq = state.seq + 1
     local entry = {
@@ -142,7 +134,8 @@ function Outbox:drain(opts)
                 outcome = nil
             end
             if outcome == true or outcome == "dropped" then
-                self:remove(entry.key)
+                -- A newer change queued during the replay stays.
+                if self:get(entry.key) == entry then self:remove(entry.key) end
                 if outcome == true then report.sent = report.sent + 1 else report.dropped = report.dropped + 1 end
             else
                 err = err or Errors.new("invalid_response", { message = "handler returned nothing" })

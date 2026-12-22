@@ -160,3 +160,13 @@ describe("Margin BookOrbit http and auth", function()
         assert.is_false(svc.config:hasKoreaderLogin())
     end)
 end)
+
+describe("Margin BookOrbit LuaSocket transport", function()
+    it("reports LuaSec's read timeout as a timeout", function()
+        local http = { request = function() return nil, "wantread" end }
+        local transport = require("apps/margin/bookorbit/transport_luasocket").new({ http = http })
+        local response, err = transport:request({ url = "https://bookorbit.test/" })
+        assert.is_nil(response)
+        assert.are.equal("timeout", err)
+    end)
+end)
