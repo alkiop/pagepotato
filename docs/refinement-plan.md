@@ -21,6 +21,8 @@ The screens discussed here are on `claude/clever-lamport-qxqpzk`, not yet on `ma
 
 Welcome, Sign in, Library ready. "Step 1 of 4" goes.
 
+Welcome shows the potato doing a small dance: four still poses, two a second, for six seconds, then it stands still. Only the arms, feet and eyes move, so each step is a small partial refresh. One clean refresh of that area follows when it stops. Tune the speed on the device; if it still ghosts, show the still pose only. This is the one exception to "no animations".
+
 - **Wi-Fi** is not a step. If the device is offline when it needs the server, the page says so and offers the existing Wi-Fi panel, then carries on.
 - **File access** is asked for once, before the first download or before looking for a sign-in file. Android requires it for both.
 - **Sleep time** and **installing updates** ask when first used.
@@ -91,4 +93,4 @@ Then the same rules for Goals, Book details, Requests and Copies, and for empty,
 ## Open questions
 
 - Should Want to read keep a place of its own on Home?
-- Is the potato character wanted, and only in setup or also on empty screens?
+- Should the potato character also appear on empty screens, or only in setup?
