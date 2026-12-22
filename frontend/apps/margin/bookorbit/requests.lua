@@ -18,19 +18,27 @@ local Sse = require("apps/margin/bookorbit/sse")
 local Requests = {}
 Requests.__index = Requests
 
--- BookOrbit status -> Margin's four states (CLAUDE.md section 4, Requests).
-Requests.STATUS_MAP = {
-    pending = "pending",
-    approved = "approved",
-    searching = "approved",
-    grabbed = "approved",
-    downloading = "approved",
-    importing = "approved",
-    needs_review = "approved",
-    available = "fulfilled",
-    rejected = "declined",
-    cancelled = "declined",
-    failed = "declined",
+local ON_ITS_WAY = { "On its way", "%s is on its way. It downloads here when it's ready." }
+
+--- BookOrbit status -> the word in the list, and the sentence behind it (docs/design.md).
+Requests.STATUS = {
+    pending = { "Waiting", "%s is waiting for approval." },
+    approved = { "Approved", "%s is approved. BookOrbit doesn't have a copy yet." },
+    searching = ON_ITS_WAY,
+    grabbed = ON_ITS_WAY,
+    downloading = ON_ITS_WAY,
+    importing = ON_ITS_WAY,
+    needs_review = { "Being checked", "%s has arrived, and someone needs to check it's the right book." },
+    available = { "Ready", "BookOrbit has %s, but your account can't open it. Ask whoever runs your library." },
+    rejected = { "Declined", "%s was declined." },
+    cancelled = { "Cancelled", "%s was cancelled." },
+    failed = { "Couldn't get it", "BookOrbit couldn't get %s." },
+}
+
+local NOT_FOUND, NOT_SET_UP = "Nothing suitable was found yet.", "BookOrbit isn't set up to get this book."
+local FAILURES = {
+    ALL_TRIED = NOT_FOUND, BELOW_SCORE_FLOOR = NOT_FOUND, PROFILE_EXCLUDED_ALL = NOT_FOUND, ALL_BLOCKED = NOT_FOUND, ATTEMPT_LIMIT = NOT_FOUND,
+    NO_DESTINATION = NOT_SET_UP, NO_SOURCES_CONFIGURED = NOT_SET_UP, NO_SOURCES_ENABLED = NOT_SET_UP, MEDIUM_UNCOVERED = NOT_SET_UP,
 }
 
 Requests.SEARCH_TIMEOUT = 20 -- BookOrbit gives most sources 15 s; the stream stays open for the slowest one
@@ -54,9 +62,17 @@ function Requests.new(ctx)
     return setmetatable({ ctx = ctx }, Requests)
 end
 
---- BookOrbit status -> "pending" | "approved" | "fulfilled" | "declined".
-function Requests.label(status)
-    return Requests.STATUS_MAP[status] or "pending"
+--- The word for a request, and what to tell the reader about `book` ("Emma by Jane Austen").
+-- BookOrbit's own statusReason is for its administrator; the approver's note is for the reader.
+function Requests.describe(item, book)
+    local status = Requests.STATUS[item.status] or Requests.STATUS.approved
+    local sentence = status[2]:format(book or item.title)
+    if item.status == "rejected" and item.decisionNote then
+        sentence = sentence .. "\n\n" .. item.decisionNote
+    elseif item.failureCode and (item.status == "approved" or item.status == "failed") then
+        sentence = sentence .. " " .. (FAILURES[item.failureCode] or "Someone needs to find this one by hand.")
+    end
+    return status[1], sentence
 end
 
 --- The book a fulfilled request delivered. All fulfilment paths in BookOrbit
@@ -66,10 +82,9 @@ function Requests.fulfilledBookId(item)
     return tonumber(item.matchedBookId) or tonumber(item.targetBookId)
 end
 
---- Adds Margin's view of a request to the server item.
+--- Adds the book a request delivered to the server item.
 function Requests.decorate(item)
     if type(item) ~= "table" then return item end
-    item.margin_state = Requests.label(item.status)
     item.fulfilled_book_id = Requests.fulfilledBookId(item)
     return item
 end

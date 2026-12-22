@@ -1,6 +1,7 @@
 -- luacheck: std +busted
 -- The service against the mock server's --demo library. Skipped without Pillow.
 local Build = require("helpers/build")
+local Requests = require("apps/margin/bookorbit/requests")
 local Transport = require("apps/margin/bookorbit/transport_luasocket")
 
 describe("Margin BookOrbit service against the demo library", function()
@@ -75,10 +76,11 @@ describe("Margin BookOrbit service against the demo library", function()
         assert.is_false(assert(svc.catalog:thumbnail(1, dir .. "/1.jpg")).changed)
     end)
 
-    it("has requests in all four states and search results that match", function()
+    it("has requests in every state a reader sees and search results that match", function()
         local seen = {}
-        for _, item in ipairs(assert(svc.requests:list({ limit = 50 })).items) do seen[item.margin_state] = true end
-        assert.are.same({ pending = true, approved = true, fulfilled = true, declined = true }, seen)
+        for _, item in ipairs(assert(svc.requests:list({ limit = 50 })).items) do seen[(Requests.describe(item))] = true end
+        assert.are.same({ Waiting = true, Approved = true, ["On its way"] = true, ["Being checked"] = true, Ready = true,
+            Declined = true, ["Couldn't get it"] = true, Cancelled = true }, seen)
         local found = assert(svc.requests:search({ title = "emma", author = "austen" })).candidates
         assert.are.equal(1, #found)
         assert.are.equal("Emma", found[1].title)

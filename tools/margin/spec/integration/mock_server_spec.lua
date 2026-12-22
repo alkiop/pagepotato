@@ -104,11 +104,11 @@ describe("Margin BookOrbit service against the mock server", function()
         server.control("POST", "failing", { providers = { "google" } })
         assert.are.equal("failed", assert(svc.requests:search({ title = "Mock Book Two" })).providers[1].outcome)
         local filed = assert(svc.requests:submit(result.candidates[1]))
-        assert.are.equal("pending", filed.request.margin_state)
+        assert.are.equal("pending", filed.request.status)
         assert.are.equal(1, #assert(svc.requests:poll()).items)
 
         server.control("POST", "requests/" .. filed.request.id, { status = "approved" })
-        assert.are.equal("approved", assert(svc.requests:get(filed.request.id)).margin_state)
+        assert.are.equal("approved", assert(svc.requests:get(filed.request.id)).status)
 
         server.control("POST", "requests/" .. filed.request.id, { status = "available", matchedBookId = 2 })
         local polled = assert(svc.requests:pollAndDeliver())

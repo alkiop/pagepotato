@@ -28,15 +28,25 @@ describe("Margin BookOrbit requests", function()
         svc = Build.service({ transport = fake })
     end)
 
-    it("maps BookOrbit statuses to Margin's four states", function()
-        assert.are.equal("pending", Requests.label("pending"))
-        for _, status in ipairs({ "approved", "searching", "grabbed", "downloading", "importing", "needs_review" }) do
-            assert.are.equal("approved", Requests.label(status))
+    it("has a word and a sentence for every status, and keeps server text out of them", function()
+        for status, word in pairs({
+            pending = "Waiting", approved = "Approved", searching = "On its way", grabbed = "On its way", downloading = "On its way",
+            importing = "On its way", needs_review = "Being checked", available = "Ready", rejected = "Declined",
+            failed = "Couldn't get it", cancelled = "Cancelled", something_new = "Approved",
+        }) do
+            local got, sentence = Requests.describe({ status = status, title = "100% Dune", statusReason = "/srv/books" })
+            assert.are.equal(word, got)
+            assert.truthy(sentence:find("100% Dune", 1, true))
+            assert.is_nil(sentence:find("/srv", 1, true))
         end
-        assert.are.equal("fulfilled", Requests.label("available"))
-        for _, status in ipairs({ "rejected", "cancelled", "failed" }) do
-            assert.are.equal("declined", Requests.label(status))
-        end
+        local function sentence(item) return (select(2, Requests.describe(item, "Emma by Jane Austen"))) end
+        assert.are.equal("Emma by Jane Austen was declined.\n\nToo long.", sentence({ status = "rejected", decisionNote = "Too long." }))
+        assert.are.equal("BookOrbit couldn't get Emma by Jane Austen. Nothing suitable was found yet.",
+            sentence({ status = "failed", failureCode = "ALL_TRIED" }))
+        assert.truthy(sentence({ status = "approved", failureCode = "AUTOMATION_DISABLED" }):find("by hand", 1, true))
+    end)
+
+    it("knows which book a request delivered", function()
         assert.are.equal(12, Requests.fulfilledBookId({ status = "available", matchedBookId = 12, targetBookId = 3 }))
         assert.are.equal(3, Requests.fulfilledBookId({ status = "available", targetBookId = 3 }))
         assert.is_nil(Requests.fulfilledBookId({ status = "approved", matchedBookId = 12 }))
@@ -185,7 +195,7 @@ describe("Margin BookOrbit requests", function()
             return { status = 201, body = { request = { id = 5, title = req.body.title, status = "pending", updatedAt = "t1" }, subscribed = false } }
         end)
         local result = assert(svc.requests:submit({ provider = "openlibrary", providerId = "OL1", title = "Dune" }, { note = "please" }))
-        assert.are.equal("pending", result.request.margin_state)
+        assert.are.equal("pending", result.request.status)
         assert.are.equal("please", fake:last("POST", "/api/v1/book%-requests").body.note)
         assert.are.equal("Open Library", fake:last("POST", "/api/v1/book%-requests").body.metadataSources[1].providerLabel)
         assert.are.equal("en", fake:last("POST", "/api/v1/book%-requests").body.language)
@@ -228,9 +238,9 @@ describe("Margin BookOrbit requests", function()
         fake:on("POST", "/api/v1/book%-requests/(%d+)/cancel", function(req, id) return { status = 200, body = { id = tonumber(id), status = "cancelled", echo = req.body } } end)
         fake:on("POST", "/api/v1/book%-requests/(%d+)/dismiss", function() return { status = 200, body = { ok = true } } end)
         local page = assert(svc.requests:list())
-        assert.are.equal("approved", page.items[1].margin_state)
+        assert.are.equal("searching", page.items[1].status)
         assert.are.equal("createdAt", page.query.sortBy)
-        assert.are.equal("declined", svc.requests:get(3).margin_state)
+        assert.are.equal("rejected", svc.requests:get(3).status)
         assert.are.equal(2, svc.requests:summary().active)
         local cancelled = assert(svc.requests:cancel(3))
         assert.is_false(cancelled.echo.deleteFiles)

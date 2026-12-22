@@ -199,6 +199,8 @@ class State:
             decided = iso(self.now - changed * 86400) if status != "pending" else None
             item.update(createdAt=iso(self.now - asked * 86400), updatedAt=iso(self.now - changed * 86400), decidedAt=decided)
             item["decisionNote" if status == "rejected" else "statusReason"] = note
+            if status == "failed":
+                item["failureCode"] = "ALL_TRIED"
             if status == "available":
                 item["matchedBookId"] = next(b["id"] for b in self.books.values() if b["title"] == title)
 

@@ -10,8 +10,6 @@ local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
 local theme = require("apps/margin/theme")
 
-local STATUS = { pending = "Pending", approved = "Approved", fulfilled = "Fulfilled", declined = "Declined" }
-
 local function explain(err)
     local kind = err and err.kind
     if err and err.code == "SUBMIT_DESTINATION_REQUIRED" then
@@ -210,29 +208,18 @@ function Store:tapped(item)
             { "Close" },
         })
     end
-    local state = item.margin_state
-    if state == "fulfilled" and item.fulfilled_book_id then
-        return app:open(app.books:get(item.fulfilled_book_id)
-            or { id = item.fulfilled_book_id, title = item.title, authors = item.authors })
-    elseif state == "declined" then
-        local reason = item.decisionNote or item.statusReason
-        kit.ask((item.status == "failed" and "BookOrbit couldn't get " .. by(item) .. "." or by(item) .. " was declined.") .. (reason and "\n\n" .. reason or ""), {
-            { "Remove from list", function()
-                self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
-            end },
-            { "Close" },
-        })
-    else
-        kit.ask(by(item) .. (state == "pending" and " is waiting for approval."
-            or " is approved. It downloads to this device once BookOrbit has it."), {
-            state ~= "fulfilled" and { "Cancel request", function()
-                self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
-            end } or { "Remove from list", function()
-                self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
-            end },
-            { "Close" },
-        })
-    end
+    local id = item.fulfilled_book_id
+    if id then return app:open(app.books:get(id) or { id = id, title = item.title, authors = item.authors }) end
+    local _, sentence = Service.describe(item, by(item))
+    local settled = item.status == "available" or item.status == "rejected" or item.status == "failed"
+    kit.ask(sentence, {
+        settled and { "Remove from list", function()
+            self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
+        end } or { "Cancel request", function()
+            self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
+        end },
+        { "Close" },
+    })
 end
 
 function Store:items()
@@ -369,7 +356,7 @@ function Store:requests(width, height)
     return kit.col{ label, pagedRows(self, items, width, height - label:getSize().h, function(item, row_h)
         return kit.entry(width, row_h, {
             title = item.title, subtitle = table.concat(item.authors or {}, ", "),
-            right = item.queued and "Not sent yet" or item.status == "failed" and "Failed" or STATUS[item.margin_state],
+            right = item.queued and "Not sent yet" or (Service.describe(item)),
         }, function() self:tapped(item) end)
     end) }
 end

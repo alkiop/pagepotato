@@ -50,7 +50,7 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Goals.** Streak card (count left; the week, today's minutes and longest streak right), yearly goal, time read by month, next achievement. Edit goals pill in the header row.
 
-**Store.** Discover / Requests / Uploads segment, search field. Discover: a shelf of four with Get or On device, genres. Requests: results and your requests with their status in words.
+**Store.** Discover / Requests / Uploads segment, search field. Discover: a shelf of four with Get or On device, genres. Requests: results and your requests with their status in words: Waiting, Approved, On its way, Being checked, Ready, Declined, Couldn't get it. Plain text at the right edge, no colour, icon or percentage; tapping a row gives the sentence behind the word. Results say By title or By author, with the other search at the right end.
 
 **Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet.
 
