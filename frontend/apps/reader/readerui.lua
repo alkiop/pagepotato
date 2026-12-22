@@ -477,6 +477,8 @@ function ReaderUI:init()
         end
     end
 
+    require("apps/margin/hooks").attachReader(self)
+
     -- Allow others to change settings based on external factors
     -- Must be called after plugins are loaded & before setting are read.
     self:handleEvent(Event:new("DocSettingsLoad", self.doc_settings, self.document))
@@ -713,7 +715,7 @@ function ReaderUI:showReaderCoroutine(file, provider, seamless)
     UIManager:show(InfoMessage:new{
         text = T(_("Opening file '%1'."), BD.filepath(filemanagerutil.abbreviate(file))),
         timeout = 0.0,
-        invisible = seamless,
+        invisible = seamless or require("apps/margin/hooks").active(),
     })
     -- doShowReader might block for a long time, so force repaint here
     UIManager:forceRePaint()
@@ -729,9 +731,9 @@ function ReaderUI:showReaderCoroutine(file, provider, seamless)
             -- Restore input if we crashed before ReaderUI has restored it
             Device:setIgnoreInput(false)
             Input:inhibitInputUntil(0.2)
-            UIManager:show(InfoMessage:new{
+            if not require("apps/margin/hooks").active() then UIManager:show(InfoMessage:new{
                 text = _("No reader engine for this file or invalid file.")
-            })
+            }) end
             self:showFileManager(file)
         end
     end)
@@ -749,9 +751,9 @@ function ReaderUI:doShowReader(file, provider, seamless)
     end
     local document = DocumentRegistry:openDocument(file, provider)
     if not document then
-        UIManager:show(InfoMessage:new{
+        if not require("apps/margin/hooks").active() then UIManager:show(InfoMessage:new{
             text = _("No reader engine for this file or invalid file.")
-        })
+        }) end
         self:showFileManager(file)
         return
     end
@@ -916,7 +918,7 @@ function ReaderUI:dealWithLoadDocumentFailure()
     -- _document)
     -- As we are in a coroutine, we can pause and show an InfoMessage before exiting
     local _coroutine = coroutine.running()
-    if coroutine then
+    if coroutine and not require("apps/margin/hooks").active() then
         logger.warn("crengine failed recognizing or parsing this file: unsupported or invalid document")
         UIManager:show(InfoMessage:new{
             text = _("Failed recognizing or parsing this file: unsupported or invalid document.\nKOReader will exit now."),
