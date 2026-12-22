@@ -190,4 +190,5 @@ On a factory-fresh Go Color 7 Gen II:
 - [x] Launcher fork: `alkiop/pagepotato-launcher` (public), seeded 2026-12-18 with upstream `koreader/android-luajit-launcher` history up to `e1ae6a9`, the commit this repo pins. Not a GitHub-linked fork; update by fetching upstream and rebasing.
 - [x] Existing plugin: received 2026-12-18. It's the official BookOrbit plugin 2.6.0, unchanged (see `docs/bookorbit-api.md`), so M1 ports from the official BookOrbit and library-sync plugins.
 - [x] BookOrbit version running on the server: 3.13.x
-- [ ] Final app name and package name (working: "Margin", `xyz.thakore.margin`)
+- [x] Final app name: **Potato** (decided 2026-12-22). Use it wherever this brief says "Margin" for the app's name.
+- [ ] Package name: proposed `xyz.thakore.potato`, not yet confirmed
