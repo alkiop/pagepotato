@@ -161,4 +161,23 @@ describe("Margin account", function()
         assert.is_true(assert(Account.signIn(service, fields({ ko_username = "bob" }))).changed)
         assert.are.equal(0, (service.outbox:count()))
     end)
+
+    it("keeps what the last reader read out of the next one's account", function()
+        assert(Account.signIn(service, fields()))
+        service.store:ns("library").files = { ["9"] = { file_id = 9, book_id = 1, hash = "h" } }
+        assert.is_nil(service.store:ns("account").since)
+        assert(Account.signIn(service, fields({ ko_username = "bob" })))
+        assert.are.same({}, service.delivery:entries())
+        local asked
+        assert(service.stats:upload({ hash = "h", read_events = function(watermark) asked = watermark return {} end }))
+        assert.are.equal(service.ctx.clock.now(), asked)
+        assert(Account.signIn(service, fields({ ko_username = "bob" })))
+        assert.are.equal(asked, service.store:ns("account").since)
+    end)
+
+    it("names the reader by their login when BookOrbit has only spaces", function()
+        key_answer.body.name = "  "
+        assert(Account.signIn(service, fields()))
+        assert.are.equal("reader", service.store:ns("account").name)
+    end)
 end)

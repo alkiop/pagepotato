@@ -441,19 +441,23 @@ end
 
 --- Notes who is signed in. When that is someone else than before, drops what the
 -- last account left behind (queued changes, requests, positions) and returns true.
+-- Downloads are forgotten too: their highlights and pages are the last reader's, and a sync would send them.
 function Account.remember(service, name)
     local store = service.store
     local account = store:ns("account")
     local creds = service.config:credentials()
     local server_changed = account.server and account.server ~= creds.server_url
-    local changed = server_changed or (account.user and account.user ~= creds.ko_user) or false
+    local someone_else = account.user and account.user ~= creds.ko_user
+    local changed = server_changed or someone_else or false
     if changed then
-        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting", "goals" } do
+        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting", "goals", "library" } do
             store:replace(ns, {})
         end
-        if server_changed then store:replace("library", {}) end
     end
-    store:replace("account", { server = creds.server_url, user = creds.ko_user, name = name })
+    -- A blank name would leave nothing to greet.
+    name = (name or ""):match("^%s*(%S.-)%s*$") or creds.ko_user
+    store:replace("account", { server = creds.server_url, user = creds.ko_user, name = name,
+        since = someone_else and service.ctx.clock.now() or account.since })
     store:save()
     return changed
 end
