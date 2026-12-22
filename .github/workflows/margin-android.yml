@@ -18,6 +18,12 @@ on:
     tags-ignore:
       - "**"
   pull_request:
+  workflow_call: # margin-upstream.yml
+    inputs:
+      upstream:
+        description: "Merge KOReader's newest stable release first"
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
       publish:
@@ -67,6 +73,12 @@ jobs:
         # e.g. v2026.07.2-123-gabcdef instead of v0000.00-0-g…
         run: |
           git fetch --no-tags --quiet https://github.com/koreader/koreader.git '+refs/tags/v*:refs/tags/v*' || echo 'WARNING - could not fetch upstream tags'
+
+      - name: Merge the newest stable KOReader
+        if: inputs.upstream
+        run: |
+          tag="$(git tag --list 'v2*' --sort=-version:refname | head -1)"
+          git -c user.name=ci -c user.email=ci@localhost merge --no-edit "${tag}"
 
       - name: Version
         id: version

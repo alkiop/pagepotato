@@ -2,8 +2,8 @@
 
 ## TL;DR
 
-- **CI (works):** `.github/workflows/margin-android.yml` builds the arm64 APK on every push and PR, inside KOReader's official `koreader/koandroid:6.0.0-22.04` container, and uploads it as an artifact named `margin-android-arm64-<sha>`. First green run: [actions/runs/50316453307](https://github.com/alkiop/pagepotato/actions/runs/50316453307), about 7 minutes cold.
-- **Claude Code cloud sandbox (blocked):** the toolchain works, but 25 of 52 third-party source downloads are refused by the sandbox's network allowlist (list below).
+- **CI (works):** `.github/workflows/margin-android.yml` builds the arm64 APK on every push and PR, inside KOReader's official `koreader/koandroid:6.0.0-22.04` container, and uploads it as the artifact `Potato-arm64`, then boots the x86_64 build on an Android 13 emulator. First green run: [actions/runs/50316453307](https://github.com/alkiop/pagepotato/actions/runs/50316453307), about 7 minutes cold.
+- **Claude Code cloud sandbox (blocked):** 25 of 52 third-party source downloads are refused by the sandbox's network allowlist (list below), and so is `dl.google.com` (Google Maven), so Gradle can't build even the launcher alone.
 - **Locally:** `./kodev docker create android-arm64`, then run the same `make` steps as the workflow.
 
 ## What the workflow does
@@ -12,13 +12,40 @@ It mirrors upstream KOReader CI's `android-*` jobs (`.ci/build_jobs.yml`, `.gith
 
 1. Checkout with full history, then fetch upstream `koreader/koreader` tags. The fork has no tags, and `tools/describe.sh` needs them for a real version (`v2026.07.2-429-g…` instead of `v0000.00-0-g…`).
 2. `git submodule update --init --recursive --depth 1`.
-3. Start the build container with `./kodev docker create koreader/koandroid:6.0.0-22.04` (maps the runner uid/gid like upstream), `TARGET=android-arm64`.
-4. `make download-all`, `make base`, `make --assume-old=base all`, `make --assume-old=all skeleton update`.
+3. Start the build container with `./kodev docker create koreader/koandroid:6.0.0-22.04` (maps the runner uid/gid like upstream), `TARGET=android-<arch>`, for `arm64` and `x86_64`.
+4. `make download-all`, `make base`, `make --assume-old=base all`, `make --assume-old=all ANDROID_NAME=… ANDROID_APK=… skeleton update`.
 5. Print `aapt dump badging` into the job summary and upload the APK.
 
-Download sources and ccache are cached between runs. Manual runs (`workflow_dispatch`) can pick `arm` instead of `arm64`.
+Download sources and ccache are cached between runs.
 
-First run's APK: `koreader-android-arm64-v2026.07.2-429-g21b0e5e4c_2026-12-18.apk`, 28.9 MiB, `package=org.koreader.launcher`, `minSdk 18`, `targetSdk 30`, `native-code arm64-v8a`. It's signed with **uber-apk-signer's embedded debug key** (signature v1/v2/v3 verified), so it installs on the device, but it isn't a release signature. Release signing with a keystore in Actions secrets is M6.
+### Version and file name
+
+`<latest upstream tag>-margin.<n>`, for example `v2026.07.2-margin.29`, where `n` is the workflow's run number. The APK is `Potato-<version>-<arch>.apk`. `git-rev` inside the app keeps KOReader's full `git describe` string.
+
+### Emulator job
+
+`tools/margin/android-smoke.sh <apk> <output dir>` installs the x86_64 APK on an AOSP API 33 emulator at the Go Color 7's resolution, grants permissions with adb, and drives `apps/margin/system` inside the running app. It covers Wi-Fi, secrets, settings screens, the Home button and a reboot, and fails on any crash in logcat. Screenshots, logcat and `results.txt` are in the artifact `emulator-android13`. The script reaches the app with a KOReader user patch (`tools/margin/android-probe.lua`) that only the test pushes; it is not in the APK.
+
+### Release signing
+
+With these repository secrets the APK is signed with your key; without them it keeps uber-apk-signer's debug key, which is public, so anyone could sign an "update" for it.
+
+| Secret | Content |
+| --- | --- |
+| `POTATO_KEYSTORE_BASE64` | `base64 -w0 potato.keystore` |
+| `POTATO_KEYSTORE_PASSWORD` | keystore password |
+| `POTATO_KEY_ALIAS` | key alias |
+| `POTATO_KEY_PASSWORD` | key password |
+
+Create the keystore on your own computer and keep a backup: `keytool -genkeypair -keystore potato.keystore -alias potato -keyalg RSA -keysize 4096 -validity 10000`. Android refuses updates signed with a different key, so switching from the debug key means uninstalling Potato once. That deletes the saved sign-in; `/sdcard/potato` stays.
+
+### Publishing a release
+
+Actions → Margin Android APK → Run workflow → tick **publish**. After the emulator job passes, the arm64 APK becomes a GitHub prerelease tagged with the version.
+
+### M0's first APK
+
+`koreader-android-arm64-v2026.07.2-429-g21b0e5e4c_2026-12-18.apk`, 28.9 MiB, `package=org.koreader.launcher`, `minSdk 18`, `targetSdk 30`, `native-code arm64-v8a`. It's signed with **uber-apk-signer's embedded debug key** (signature v1/v2/v3 verified), so it installs on the device, but it isn't a release signature.
 
 ## Upstream's own CI in the fork
 
