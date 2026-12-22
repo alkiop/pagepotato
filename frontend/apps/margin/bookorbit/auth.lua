@@ -8,8 +8,7 @@ wrong (docs/bookorbit-api.md, section 1):
    permissions; Margin needs `book_request_access` to file requests.
 2. KOReader sync login: GET /koreader/users/auth with x-auth-user/x-auth-key.
 
-Margin never creates, resets or PATCHes the KOReader credential, so the user's
-other KOReader devices keep working.
+How the two are obtained is account.lua's part.
 ]]
 
 local Errors = require("apps/margin/bookorbit/errors")
@@ -80,7 +79,8 @@ end
 -- koreader_error, server = { version, capabilities, missing } | nil, server_error }.
 function Auth:validateAll()
     local result = {}
-    result.key, result.key_error = self:validateKey()
+    -- A BookOrbit plugin file has no key: such an account reads and syncs, but can't request.
+    if self.ctx.config:hasKey() then result.key, result.key_error = self:validateKey() end
     result.koreader, result.koreader_error = self:validateKoreader()
     if result.koreader then
         local missing, cap_err = self.ctx.capabilities:missingRequired()
@@ -109,7 +109,7 @@ function Auth:validateAll()
             { auth = "key", body = { items = { { title = "Potato", mediaKind = "ebook" } } } })
         if not answer and err.code == "API_KEY_READ_ONLY" then result.key_error = err end
     end
-    result.ok = result.key ~= nil and result.key_error == nil
+    result.ok = result.key_error == nil
         and result.koreader ~= nil and result.koreader_error == nil
         and result.server_error == nil
     return result

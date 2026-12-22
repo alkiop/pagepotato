@@ -14,7 +14,7 @@ Kinds:
 - sync_disabled: 403 "Sync is disabled" on a KOReader route
 - api_key: an API key error with an `errorCode` (API_KEY_READ_ONLY, ...)
 - forbidden: any other 403 (usually a missing permission)
-- rate_limited: 429, `retry_after` holds the seconds to wait
+- rate_limited: 429, `retry_after` holds the seconds to wait (also on a 401 for a locked account)
 - not_found: 404
 - conflict: 409
 - invalid_request: other 4xx
@@ -86,11 +86,10 @@ function Errors.fromHttp(status, body, headers, route)
     local fields = { status = status, message = messageOf(body) }
     local code = type(body) == "table" and (body.errorCode or body.code) or nil
     if type(code) == "string" then fields.code = code end
+    fields.retry_after = type(body) == "table" and tonumber(body.retryAfterSeconds) or nil
 
     if status == 429 then
-        local retry = tonumber(headerValue(headers, "retry-after"))
-            or (type(body) == "table" and tonumber(body.retryAfterSeconds))
-        fields.retry_after = retry or 60
+        fields.retry_after = tonumber(headerValue(headers, "retry-after")) or fields.retry_after or 60
         return Errors.new("rate_limited", fields)
     end
     if fields.code and fields.code:match("^API_KEYS?_") then
