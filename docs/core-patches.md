@@ -6,6 +6,10 @@ Every change to an upstream KOReader file (anything outside `frontend/apps/margi
 | --- | --- | --- | --- |
 | `reader.lua` | Start `apps/margin/app` when `hooks.active()` and no file or directory argument was given | The shell replaces the file manager as start screen | M2 |
 | `frontend/apps/reader/readerui.lua` | `showFileManager` hands over to `app:onReaderClosed()` when `hooks.active()` | Leaving a book goes to Home | M2 |
+| `datastorage.lua` | Android data directory is `/sdcard/potato`, not `/sdcard/koreader` | Never share settings with a stock KOReader on the same device | M4 |
+| `frontend/device/android/device.lua` | Launcher event 120 broadcasts `HomePressed` | Lets the shell react to the Home button (CLAUDE.md §7) | M4 |
+| `make/android.mk` | `projectName` is `Potato` | App label, and the launcher's own `/sdcard/potato` path | M4 |
+| `.gitmodules` | Launcher submodule points at `alkiop/pagepotato-launcher` | Android-side changes, listed in `docs/system-access.md` §1 | M4 |
 
 Files added by Margin that upstream doesn't have (no rebase conflicts expected):
 

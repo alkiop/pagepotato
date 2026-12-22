@@ -224,6 +224,8 @@ function Device:init()
                 UIManager:broadcastEvent(Event:new("Charging"))
             elseif ev.code == C.AEVENT_POWER_DISCONNECTED then
                 UIManager:broadcastEvent(Event:new("NotCharging"))
+            elseif ev.code == C.AEVENT_HOME_PRESSED then
+                UIManager:broadcastEvent(Event:new("HomePressed"))
             elseif ev.code == C.AEVENT_DOWNLOAD_COMPLETE then
                 android.ota.isRunning = false
                 if android.isResumed() then
