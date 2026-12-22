@@ -94,3 +94,4 @@ Then the same rules for Goals, Book details, Requests and Copies, and for empty,
 
 - Should Want to read keep a place of its own on Home?
 - Should the potato character also appear on empty screens, or only in setup?
+- Where does the potato come from? The mockup redraws a picture Prannoy supplied. Confirm it may be used, or change the design, before the art goes in this public repo or a release.
