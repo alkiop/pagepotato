@@ -265,18 +265,17 @@ end
 
 --- An outlined bar filled from the left.
 function kit.progress(width, fraction, color, height)
-    height = height or theme.u(8)
-    local line = theme.hairline * 2
-    local inner_w, inner_h = width - 2 * line, height - 2 * line
-    local done = math.floor(inner_w * math.max(0, math.min(1, fraction or 0)) + 0.5)
-    local radius = math.floor(inner_h / 2)
-    return kit.outline(LeftContainer:new{
-        dimen = Geom:new{ w = inner_w, h = inner_h },
-        FrameContainer:new{
-            bordersize = 0, padding = 0, background = done > 0 and (color or theme.blue) or theme.white,
-            radius = done > inner_h and radius or 0, kit.rect(done, inner_h),
-        },
-    }, { color = color or theme.blue, thickness = line, radius = radius })
+    height, color = height or theme.u(8), color or theme.blue
+    local line, radius = theme.hairline * 2, math.floor(height / 2)
+    local done = math.floor(width * math.max(0, math.min(1, fraction or 0)) + 0.5)
+    return OverlapGroup:new{
+        dimen = Geom:new{ w = width, h = height },
+        kit.outline(kit.rect(width - 2 * line, height - 2 * line), { color = color, thickness = line, radius = radius }),
+        -- Over the outline, so no gap shows between them.
+        done > 0 and FrameContainer:new{
+            bordersize = 0, padding = 0, background = color, radius = radius, kit.rect(math.max(done, height), height),
+        } or nil,
+    }
 end
 
 function kit.rect(w, h) return require("ui/widget/rectspan"):new{ width = w, height = h } end
@@ -440,6 +439,7 @@ function kit.battery(percent)
 end
 
 --- The header of a tab: title over subtitle; status, search and menu on the right.
+-- A screen's own pill, from action(), goes before the status.
 function kit.header(screen, width)
     local app = require("apps/margin/app")
     local clock = require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
@@ -450,6 +450,7 @@ function kit.header(screen, width)
         kit.text(percent .. "%", "small"), kit.h("s"), kit.text(clock, "small"),
     }
     local right = kit.row{
+        screen.action and kit.row{ screen:action(), kit.h("m") } or kit.h(0),
         kit.target(status, function() app:quick() end), kit.h("s"),
         kit.target(kit.icon("search", theme.u(22)), function() app:search() end),
         kit.target(kit.icon("menu", theme.u(22)), function() app:push(require("apps/margin/screens/settings"):new{}) end, nil, "right"),
@@ -547,16 +548,17 @@ function Slider:init()
         return kit.tap(Container:new{ dimen = Geom:new{ w = theme.touch, h = theme.touch }, kit.text(label, "title") },
             function() self:set(self.value + step) end)
     end
-    self.bar = CenterContainer:new{
+    local bar = CenterContainer:new{
         dimen = Geom:new{ w = bar_w, h = theme.touch },
         kit.progress(bar_w, self.value / self.max, theme.blue, theme.u(14)),
     }
-    self[1] = kit.row{ side(LeftContainer, "\u{2212}", -1), self.bar, side(require("ui/widget/container/rightcontainer"), "+", 1) }
+    self[1] = kit.row{ side(LeftContainer, "\u{2212}", -1), bar, side(require("ui/widget/container/rightcontainer"), "+", 1) }
     local size = self[1]:getSize()
     self.dimen = Geom:new{ w = size.w, h = size.h }
-    local function range() return self.bar.dimen end
+    -- Containers don't record where they are painted; this widget does.
+    self.bar = function() return Geom:new{ x = self.dimen.x + theme.touch, y = self.dimen.y, w = bar_w, h = size.h } end
     for _, ges in ipairs{ "tap", "swipe", "pan_release" } do
-        self.ges_events["Set_" .. ges] = { GestureRange:new{ ges = ges, range = range }, event = "SetFrom" }
+        self.ges_events["Set_" .. ges] = { GestureRange:new{ ges = ges, range = self.bar }, event = "SetFrom" }
     end
 end
 function Slider:set(value)
@@ -565,7 +567,8 @@ function Slider:set(value)
 end
 function Slider:onSetFrom(_, ges)
     local pos = ges.end_pos or ges.pos
-    self:set(math.floor((pos.x - self.bar.dimen.x) / self.bar.dimen.w * self.max + 0.5))
+    local bar = self.bar()
+    self:set(math.floor((pos.x - bar.x) / bar.w * self.max + 0.5))
     return true
 end
 
