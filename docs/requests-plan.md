@@ -1,5 +1,7 @@
 # Requests: how BookOrbit works, and what Potato should change
 
+> Approving, choosing a copy, scores and percentages came later: see docs/requests-plan-2.md, whose section 8 corrects this document.
+
 Status: **steps 1 to 7 are built** (2026-12-22); step 8 was left out. Written against BookOrbit 3.13.0. Section 7 describes Potato before the change. Potato's own code then ran submit, join, leave, cancel, a read-only key and a hidden fulfilled book against the same throwaway server; all answered as described here.
 
 Each fact is marked **[live]** (seen on a throwaway BookOrbit 3.13.0 built from the `v3.13.0` tag, driven over HTTP) or **[source]** (read from the code at that tag).

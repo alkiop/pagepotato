@@ -334,6 +334,15 @@ describe("Margin BookOrbit requests", function()
         assert.is_nil(task(chooser, { status = "approved", userId = 7, fulfillerUserId = 8 }))
     end)
 
+    it("says how much of a book on its way has arrived", function()
+        local function sentence(status, percent)
+            return (select(2, Requests.describe({ status = status, title = "Emma", download = { progressPercent = percent } })))
+        end
+        assert.truthy(sentence("downloading", 42.6):find("42% of it has arrived.", 1, true))
+        assert.is_nil(sentence("grabbed", 0):find("arrived", 1, true))
+        assert.is_nil(sentence("approved", 42):find("42", 1, true))
+    end)
+
     it("describes a copy by format, size and at most one warning", function()
         local function copy(change)
             local out = { title = "Emma", formats = { "epub" }, sizeBytes = 600000, language = "en", seeders = 40,

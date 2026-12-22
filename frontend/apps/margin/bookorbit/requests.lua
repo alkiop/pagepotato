@@ -72,9 +72,13 @@ function Requests.describe(item, book)
         sentence = sentence .. "\n\n" .. item.decisionNote
     elseif item.failureCode and (item.status == "approved" or item.status == "failed") then
         sentence = sentence .. " " .. (FAILURES[item.failureCode] or "Someone needs to find this one by hand.")
+    elseif status == ON_ITS_WAY and item.download and (tonumber(item.download.progressPercent) or 0) >= 1 then
+        sentence = sentence .. (" %d%% of it has arrived."):format(item.download.progressPercent)
     end
     return status[1], sentence
 end
+
+function Requests.onItsWay(item) return Requests.STATUS[item.status] == ON_ITS_WAY end
 
 --- The book a fulfilled request delivered. All fulfilment paths in BookOrbit
 -- 3.13 set matchedBookId; targetBookId is only the book a new medium joins.

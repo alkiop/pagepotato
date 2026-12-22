@@ -13,7 +13,7 @@ One Lua module tree, `frontend/apps/margin/bookorbit/`, rewritten from the offic
 | `catalog.lua`, `delivery.lua` | Dashboard, books, detail, thumbnails (ETag), read status, rating, manifest; resumable ranged download, hash check, bookId/fileId/path/partial-MD5 map, `Delivery.sizeOf(file)` for M5's Wi-Fi rule |
 | `goals.lua` | Streak, minutes, yearly goal and achievements: refreshed at the end of a sweep, `summary()` answers offline with this device's own reading added (`local_minutes` dependency); `setYearlyGoal`, `setDailyMinutes` |
 | `progress.lua`, `annotations.lua`, `stats.lua`, `states.lua` | kosync progress + bulk + newer-remote decision, highlight exchange/ack/pending, reading sessions, book states |
-| `requests.lua` | Metadata search (SSE), availability, submit, list/get/summary, cancel/dismiss, status mapping, `poll()` / `pollAndDeliver()` |
+| `requests.lua` | Metadata search (SSE), availability, submit, list/get/summary, cancel/dismiss, status mapping, `poll()` / `pollAndDeliver()`; approve, decline, copies, choose, review for accounts that may |
 | `outbox.lua`, `sync.lua`, `coordinator.lua` | Offline queue with backoff, open/close/sweep orchestration, job priority (lifecycle > manual > auto) |
 | `koreader_adapter.lua`, `device_test.lua` | Device-only wiring, opt-in device check (see `docs/m1-device-test.md`) |
 
@@ -26,7 +26,7 @@ svc:setCredentials({ api_key = "bok_...", ko_username = "me", ko_password = "...
 local check = svc.auth:validateAll()   -- check.key.name, check.ok, per-credential errors
 ```
 
-Calls return `result` or `nil, err`; `err.kind` is one of `auth`, `forbidden`, `rate_limited`, `api_key`, `not_found`, `network`, `timeout`, `server`, `deferred`, ... and `err.transient` says whether to retry. The service never creates, resets or PATCHes the KOReader credential, and requests only use file/read routes (no `/admin/*`, fulfilment, indexer or grab routes).
+Calls return `result` or `nil, err`; `err.kind` is one of `auth`, `forbidden`, `rate_limited`, `api_key`, `not_found`, `network`, `timeout`, `server`, `deferred`, ... and `err.transient` says whether to retry. The service never creates, resets or PATCHes the KOReader credential, and requests use `/admin/book-requests` or `/book-request-fulfilment` only for accounts with that right (docs/bookorbit-api.md, section 3.8), never the routes that set up sources or download clients.
 
 ## Tests
 
@@ -38,7 +38,7 @@ tools/margin/run-tests.sh integration   # real LuaSocket transport against the m
 luacheck --config .luacheckrc frontend/apps/margin tools/margin/spec
 ```
 
-CI: `.github/workflows/margin-tests.yml`. Mock server: `python3 tools/margin/mock-bookorbit/server.py --port 0` (prints the port; stdlib only). It accepts the API key `bok_` + 49 `a`, and the KOReader login `reader` / password `correct horse`; it seeds two tiny generated EPUBs, serves SSE search and ranged downloads, and `POST /__mock/requests/<id>` drives a request's status (`approved`, `available` + `matchedBookId`, ...). `GET /__mock/state` shows what it received.
+CI: `.github/workflows/margin-tests.yml`. Mock server: `python3 tools/margin/mock-bookorbit/server.py --port 0` (prints the port; stdlib only). It accepts the API key `bok_` + 49 `a` (a reader; `p` approves requests, `s` chooses copies for their own, `w` both), and the KOReader login `reader` / password `correct horse`; it seeds two tiny generated EPUBs, serves SSE search and ranged downloads, and `POST /__mock/requests/<id>` drives a request's status (`approved`, `available` + `matchedBookId`, ...). `GET /__mock/state` shows what it received.
 
 ## Known gaps
 

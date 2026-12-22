@@ -224,6 +224,14 @@ function Store:tapped(item)
             { "Close" },
         })
     end
+    if Service.onItsWay(item) and app.books:reachable() then
+        local now = app:busy("Checking how far it is", function() return requests:get(item.id) end)
+        if now then
+            item = now
+            app.books:updateRequest(item)
+            self:update()
+        end
+    end
     local id = item.fulfilled_book_id
     local book = id and app.books:get(id)
     local missing = (requests:known()[tostring(item.id)] or {}).handled == "missing"

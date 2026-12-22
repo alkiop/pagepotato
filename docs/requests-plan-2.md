@@ -1,6 +1,6 @@
 # Requests, part two: approving, choosing a copy, scores
 
-Status: **approved and being built**, see section 11 for what changed on the way. Written 2026-12-22 against BookOrbit 3.13.0. It covers what [requests-plan.md](requests-plan.md) set aside: approval by hand, the found releases and their scores, and what happens after one is chosen.
+Status: **approved and built**, see section 11 for what changed on the way. Written 2026-12-22 against BookOrbit 3.13.0. It covers what [requests-plan.md](requests-plan.md) set aside: approval by hand, the found releases and their scores, and what happens after one is chosen.
 
 Potato still talks only to the reader's own BookOrbit server. It shows what BookOrbit found and sends the person's choice back; BookOrbit does the searching and fetching. Potato never contacts an indexer, tracker or download client, and never adds, configures or suggests one.
 
@@ -404,3 +404,8 @@ Decisions: A yes, B yes without a PIN, C yes and only for those with the right, 
 - **Copy rows show the source.** Score at the right; under the title: source, format, size, then at most one warning. A long source name is shortened, the rest never. No stated format reads "Format not stated"; a missing size is left out.
 - Several formats are all shown, up to three, then "+2".
 - "Few people share it" goes before "Language not stated": many sources never state a language.
+- An approved or failed request opens its sheet first, with Choose a copy as the main word, so one's own request can still be cancelled there.
+- A result someone else has already asked for offers Request, not Choose a copy: only the first person to ask may choose.
+- Without a library of BookOrbit's own choice for new books, Potato asks which one before filing a request to choose for.
+- A file can be held although it is the right book, because its name is taken in the library. Keep it then fails, and Potato sends the reader to BookOrbit on the web.
+- The sign-in page doesn't mention the extra rights, so nobody without them hears of them.
