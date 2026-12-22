@@ -132,7 +132,7 @@ function App.explain(err)
     local kind = err and err.kind
     if kind == "network" or kind == "timeout" then return "Can't reach your library. Check Wi-Fi, then try again." end
     if err and err.code == "API_KEY_READ_ONLY" then
-        return "Your API key can only read. In BookOrbit, make one with Read and write access and the book requests permission, or tap your name in Settings and sign in again."
+        return "Your API key can only read. Tap your name in Settings and sign in with your password to get a new one."
     end
     if kind == "not_configured" then return "This needs your BookOrbit account. Tap your name in Settings and sign in with your password." end
     if kind == "forbidden" and (err.message or ""):find("book_request_access", 1, true) then
