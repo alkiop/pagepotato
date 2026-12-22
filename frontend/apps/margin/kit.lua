@@ -148,6 +148,7 @@ end
 function Tappable:onTap(_, ges) self.on_tap(ges, self.dimen); return true end
 function Tappable:onHold(_, ges) self.on_hold(ges, self.dimen); return true end
 
+-- Never put one inside another: the outer one's gestures reach the inner one.
 function kit.tap(widget, on_tap, on_hold)
     return Tappable:new{ on_tap = on_tap, on_hold = on_hold, widget }
 end
@@ -206,7 +207,7 @@ function kit.button(label, on_tap, width, icon)
 end
 
 --- An action: an icon with a small word under it. opts: width; sub, a gray second line;
--- mark, a widget in place of the icon.
+-- mark, a widget in place of the icon; on_hold.
 function kit.action(icon, label, on_tap, opts)
     opts = opts or {}
     local size = theme.u(24)
@@ -218,7 +219,7 @@ function kit.action(icon, label, on_tap, opts)
     if opts.sub then table.insert(col, kit.text(opts.sub, "small", { width = opts.width, color = theme.secondary })) end
     return kit.tap(CenterContainer:new{
         dimen = Geom:new{ w = opts.width or col:getSize().w, h = col:getSize().h + 2 * theme.gap.s }, col,
-    }, on_tap)
+    }, on_tap, opts.on_hold)
 end
 
 --- One outlined pill split into choices. items = { { key, label or icon= or mark= }, ... }.

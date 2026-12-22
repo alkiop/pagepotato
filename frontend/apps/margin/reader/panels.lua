@@ -81,13 +81,12 @@ local function toolbar(reader, layer, width)
         end, { width = cell }),
     }
     -- Cells are wider than their words; the outer words still end on the margins.
-    local back = kit.action("back", "Back", function() layer:onClose(); reader:leave() end, { width = cell })
-    -- The hidden way to KOReader's own menus (hooks.lua): hold Back.
-    back = kit.tap(back, nil, function()
+    -- Holding Back is the hidden way to KOReader's own menus (hooks.lua).
+    local back = kit.action("back", "Back", function() layer:onClose(); reader:leave() end, { width = cell, on_hold = function()
         if not hooks.escapeEnabled() then return end
         layer:onClose()
         kit.prompt({ hint = "PIN", action = "OK", secret = true }, function(pin) hooks.escape(pin, reader.ui) end)
-    end)
+    end })
     local function slack(word) return math.floor((cell - kit.text(word, "small"):getSize().w) / 2) end
     local left, right = theme.margin - slack("Back"), theme.margin - slack("Bookmark")
     return kit.col{

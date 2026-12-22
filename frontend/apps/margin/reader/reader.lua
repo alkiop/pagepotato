@@ -395,6 +395,9 @@ function Reader:apply(key, value)
     else
         ui:handleEvent(Event:new(EVENTS[key], value))
     end
+    -- KOReader forgets this while it re-renders in the background: highlights
+    -- would sit on the wrong words until it is done.
+    ui.view:resetHighlightBoxesCache()
 end
 
 --- PDFs and comics: cut the white edges off, or show the paper as it is.
