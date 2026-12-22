@@ -16,6 +16,12 @@ local theme = require("apps/margin/theme")
 local util = require("util")
 
 local SERVER = { "server", "BookOrbit address", hint = "books.example.com", note = "The address you open BookOrbit with." }
+
+local function withKey(service, fields, sync_password)
+    fields.sync_password = sync_password
+    return Account.signIn(service, fields)
+end
+
 local WAYS = {
     password = {
         title = "Where are your books?", lead = "Sign in the way you do on your phone or computer.",
@@ -24,7 +30,7 @@ local WAYS = {
     key = {
         title = "Use an API key",
         lead = "In BookOrbit on the web, open your account settings and make a key with Read and write access, KOReader sync and book requests.",
-        submit = Account.signIn, SERVER, { "api_key", "API key", hint = "bok_", lines = 2 },
+        submit = withKey, SERVER, { "api_key", "API key", hint = "bok_", lines = 2 },
     },
 }
 
@@ -72,8 +78,24 @@ function SignIn.chooseWifi(retry)
     end })
 end
 
+--- Asks for the one thing that is missing, then calls retry(sync_password). False when it is something else.
+local function help(err, retry, sync_password)
+    if err.reason == "offline" then
+        kit.ask(err.message, { { "Cancel" }, { "Choose Wi-Fi", function()
+            SignIn.chooseWifi(function() retry(sync_password) end)
+        end } })
+    elseif err.reason == "need_sync_password" then
+        kit.prompt({ label = "Sync password", note = err.message, secret = true, action = "Sign in" }, retry)
+    else
+        return false
+    end
+    return true
+end
+
 --- Leaves the sign-in pages once somebody is signed in.
 local function finish(user)
+    app.service.store:ns("account").username = user.username
+    app.service.store:save()
     if user.changed then app.books:clear() end
     if not app.stack[1].tab then -- the first run: its library page is next
         app.service.store:ns("setup").pending = true
@@ -143,21 +165,18 @@ function SignIn:next()
 end
 
 function SignIn:submit(sync_password)
+    self.error = nil
+    self:update()
     local user, err = app:busy("Signing in", function() return WAYS[self.way].submit(app.service, self.fields, sync_password) end)
     if user then return finish(user) end
-    self.error = { field = err.field, message = err.message or app.explain(err) }
-    self:update()
+    err.message = err.message or app.explain(err)
+    if help(err, function(sync) self:submit(sync) end, sync_password) then return end
     local reason = err.reason
-    if reason == "offline" then
-        kit.ask(self.error.message, { { "Cancel" }, { "Choose Wi-Fi", function()
-            self.chooseWifi(function() self:submit(sync_password) end)
-        end } })
-    elseif reason == "need_sync_password" then
-        kit.prompt({ label = "Sync password", note = self.error.message, secret = true, action = "Sign in" },
-            function(text) self:submit(text) end)
-    elseif reason == "password_login_off" or reason == "keys_not_allowed" or reason == "key_limit" then
-        self:offer(self.error.message)
+    if reason == "password_login_off" or reason == "keys_not_allowed" or reason == "key_limit" then
+        return self:offer(err.message)
     end
+    self.error = err
+    self:update()
 end
 
 --- The two ways in for an account that has no password, or can't use it here.
@@ -175,6 +194,7 @@ function SignIn:build(width)
         local value = self.fields[field[1]]
         local wrong = self.error and self.error.field == field[1]
         if value and field.secret then value = ("•"):rep(#util.splitToChars(value)) end
+        if value and field[1] == "api_key" and #value > 12 then value = value:sub(1, 4) .. "…" .. value:sub(-4) end
         table.insert(content, kit.tap(kit.col{
             kit.text(field[2], "small", { color = theme.secondary }),
             kit.spread(width, kit.text(value or field.hint or "", "body", { width = width, color = not value and theme.border or nil }),
@@ -235,19 +255,14 @@ function File:typeIn(fields)
     form:update()
 end
 
-function File:submit()
+function File:submit(sync_password)
     local found, fs = self.found, app.service.ctx.fs
+    found.fields.sync_password = sync_password
     local user, err = app:busy("Signing in", function() return Account.useFile(app.service, found) end)
     if not user then
-        local message = err.message or app.explain(err)
-        if err.reason == "offline" then
-            return kit.ask(message, { { "Cancel" }, { "Choose Wi-Fi", function()
-                SignIn.chooseWifi(function() self:submit() end)
-            end } })
-        end
-        return kit.ask(message, { { "Cancel" }, { "Type it in", function()
-            self:typeIn({ server = err.server or found.fields.server, username = err.username })
-        end } })
+        err.message = err.message or app.explain(err)
+        if help(err, function(sync) self:submit(sync) end, sync_password) then return end
+        return kit.ask(err.message, { { "Cancel" }, { "Type it in", function() self:typeIn({ server = found.fields.server }) end } })
     end
     finish(user)
     if found.kind == "zip" then
@@ -266,11 +281,10 @@ function File:build(width, height)
     local by_hand = { "Type it in instead", function() self:typeIn() end }
     if self.found then
         local fields = self.found.fields
-        local user = fields.username or fields.ko_username
         return SignIn.poster(width, height, {
             art = "sign-in-file", title = "Found your sign-in file",
             text = "It's for " .. (fields.server or ""):gsub("^%a+://", ""):gsub("/+$", "")
-                .. (user and ", signing in as " .. user or "") .. ".\nNothing to type.",
+                .. (fields.ko_username and ", signing in as " .. fields.ko_username or "") .. ".\nNothing to type.",
             note = self.found.kind == "txt" and "Potato deletes the file once you're signed in." or nil,
             primary = { "Sign in", function() self:submit() end }, secondary = by_hand,
         })

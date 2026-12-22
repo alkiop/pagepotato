@@ -71,7 +71,7 @@ A failure after step 3 revokes the new key (`DELETE /api-keys/:id`, session) and
 
 **The plugin file.** The same zip, downloaded by the reader from BookOrbit's settings, signs in without an API key. The whole library, downloads, progress, highlights and goals work, because they use the sync login. Book requests, browsing by genre and changing the yearly goal need the API key and answer `not_configured`.
 
-**Plain http** is only used for private addresses (private IP ranges, one-word names, `.local`, `.lan`, `.home.arpa`). For any other host an `http://` address is refused.
+**Plain http** is only used for private addresses (private IP ranges, one-word names, `.local`, `.lan`, `.home.arpa`, and Tailscale names, `.ts.net`, whose traffic is already encrypted). For any other host an `http://` address is refused.
 
 **Not used:** the general `/api/v1` annotation and progress routes, which speak web-reader positions instead of KOReader's xpointers and partial-MD5 hashes.
 

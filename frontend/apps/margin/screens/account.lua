@@ -18,16 +18,14 @@ end
 
 function Account:build(width)
     local account = app.service.store:ns("account")
-    local has_key = app.service.config:hasKey()
     return kit.col{
         kit.item(width, "Signed in as", account.name or account.user or ""),
         kit.item(width, "BookOrbit", (account.server or ""):gsub("^%a+://", ""):gsub("/api/v1$", "")),
-        kit.item(width, "Requests", has_key and "On" or "Off"),
         kit.item(width, "Sign in again", kit.icon("forward"), function()
             app:push(require("apps/margin/screens/signin"):new{})
         end),
         kit.item(width, "Sign out", kit.icon("forward"), signOut),
-        kit.note(width, has_key and "Sign in again if BookOrbit stops accepting this device, or to change who reads on it."
+        kit.note(width, app.service.config:hasKey() and "Sign in again if BookOrbit stops accepting this device, or to change who reads on it."
             or "The sign-in file covers reading and syncing. To request books too, sign in again with your password."),
     }
 end

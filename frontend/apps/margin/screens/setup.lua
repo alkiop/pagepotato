@@ -1,5 +1,6 @@
 --[[-- First run: Welcome, and after signing in (signin.lua), the library arriving. ]]
 
+local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
 local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
@@ -32,6 +33,7 @@ end
 function Setup:finish()
     app.service.store:ns("setup").pending = nil
     app.service.store:save()
+    app.sync_error = self.error -- so Home says it isn't synced
     app:go("home")
 end
 
@@ -85,29 +87,31 @@ function Setup:build(width, height)
         })
     end
     local name = (app.service.store:ns("account").name or ""):match("^%S+")
-    local head = kit.col{ kit.v("m"), kit.text(name and "Welcome, " .. name .. "." or "Welcome.", "display", { width = width }), kit.v("m") }
+    local greeting = name and "Welcome, " .. name .. "." or "Welcome."
+    local head = kit.col{ kit.v("m"), kit.text(greeting, "display", { width = width }), kit.v("m") }
     local function page(text, body, primary, secondary)
         return kit.fill(height, kit.col{ head, kit.para(text, "prose", width), kit.v("l"), body or kit.v(0) },
             primary and SignIn.actions(width, primary, secondary) or kit.v(0))
     end
     if self.error then
-        local offline = self.error.kind == "network" or self.error.kind == "timeout"
+        local function retry() self:sync() end
         return page("You're signed in, but your books haven't arrived. " .. app.explain(self.error), nil,
-            { "Try again", function() self:sync() end },
-            offline and { "Wi-Fi", function() SignIn.chooseWifi(function() self:sync() end) end }
-                or { "Continue without", function() self:finish() end })
+            NetworkMgr:isConnected() and { "Try again", retry } or { "Choose Wi-Fi", function() SignIn.chooseWifi(retry) end },
+            { "Continue without", function() self:finish() end })
     end
     if not self.count then return page("Fetching your books. This can take a minute.") end
-    local start = { "Start reading", function() self:finish() end }
     if self.count == 0 then
-        return page("You're signed in. Your library is empty for now: books you add in BookOrbit show up here after a sync.",
-            nil, { "Continue", start[2] })
+        return SignIn.poster(width, height, {
+            art = "potato-reading", title = greeting,
+            text = "You're signed in, but your library is empty. Books you add in BookOrbit show up here after a sync.",
+            primary = { "Continue", function() self:finish() end },
+        })
     end
     return page("Here's your library. " .. (self.count == 1 and "One book, right where you left it."
         or self.count .. " books, right where you left them."), kit.col{
             self:covers(width), kit.v("l"),
             kit.row{ kit.icon("check"), kit.h("s"), kit.text("Books download when you open them.", "body") },
-        }, start)
+        }, { "Start reading", function() self:finish() end })
 end
 
 return Setup
