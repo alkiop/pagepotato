@@ -1,4 +1,4 @@
---[[-- What Potato can't do by itself on this device, once. A screen, and a setup step. ]]
+--[[-- What Potato can't do by itself on this device, once. Opened from Settings and from Home's card. ]]
 
 local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
@@ -44,27 +44,27 @@ function Checklist.left()
     return left
 end
 
-function Checklist.rows(width, update)
-    local content = kit.col{}
+function Checklist:build(width, height)
+    if Checklist.left() == 0 then
+        return kit.empty(width, height, "Nothing left to peel.", { note = "This device is set up. Everything else is in Settings." })
+    end
+    local function update() self:update() end
+    local content = kit.col{ kit.para("Android and Boox want these done by hand, once.", "body", width, { color = theme.secondary }), kit.v("m") }
     for _, step in ipairs(STEPS) do
         local is_done = step[3]()
-        local right = is_done and kit.icon("check") or kit.text("Set up", "body", { color = theme.secondary })
-        local text_w = width - theme.u(90)
+        local right = is_done and kit.icon("check") or kit.text("Set up", "body", { color = theme.blue })
+        local text_w = width - right:getSize().w - theme.gap.m
         local label = kit.col{
-            kit.text(step[1], "body", { width = text_w }),
-            kit.text(step[2], "small", { width = text_w, color = theme.secondary }),
+            kit.para(step[1], "body", text_w), kit.para(step[2], "small", text_w, { color = theme.secondary }),
         }
-        table.insert(content, kit.item(width, label, right, function()
-            if is_done then return end
+        table.insert(content, kit.item(width, label, right, not is_done and function()
             local ok, err = step[4](update)
             if not ok then return kit.ask(err, { { "OK" } }) end
             update()
-        end))
+        end or nil))
     end
     return content
 end
-
-function Checklist:build(width) return self.rows(width, function() self:update() end) end
 
 function Checklist:onResume()
     self:update()
