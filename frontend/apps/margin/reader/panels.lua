@@ -228,7 +228,7 @@ function panels.type(reader)
             kit.row{
                 pictured(reader, layer, half, "Alignment", "align", Defaults.get("align"),
                     { { "justify", icon = "align-justify" }, { "left", icon = "align-left" } }), kit.h("l"),
-                pictured(reader, layer, half, "Weight", "bold", Defaults.get("bold"),
+                pictured(reader, layer, half, "Bold", "bold", Defaults.get("bold"),
                     { { false, mark = kit.text("Aa", "body") }, { true, mark = kit.text("Aa", "strong") } }),
             },
         }

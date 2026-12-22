@@ -1,6 +1,6 @@
 --[[--
 Signing in to BookOrbit: with a username and password, an API key, or a file.
-The same pages serve the first run and Settings, Account: app:push(SignIn:new{}).
+The same pages serve the first run and the account page: app:push(SignIn:new{}).
 ]]
 
 local CenterContainer = require("ui/widget/container/centercontainer")

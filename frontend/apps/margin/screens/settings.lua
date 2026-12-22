@@ -130,7 +130,7 @@ function Reading:build(width)
         kit.item(width, "Alignment", align == "left" and "Left" or "Justified", function()
             set("align", align == "left" and "justify" or "left")
         end),
-        kit.item(width, "Bold text", bold and "On" or "Off", function() set("bold", not bold) end),
+        kit.item(width, "Bold", bold and "On" or "Off", function() set("bold", not bold) end),
         kit.item(width, "Clear the screen", every == 1 and "Every page" or "Every " .. every .. " pages", function()
             local levels = Defaults.LEVELS.refresh_every
             set("refresh_every", levels[Defaults.level("refresh_every") % #levels + 1])
