@@ -15,7 +15,8 @@ local Transport = require("apps/margin/bookorbit/transport_luasocket")
 
 local Adapter = {}
 
---- opts: download_dir (required), secrets (default placeholder), store_path.
+--- opts: download_dir (required), secrets (default placeholder), store_path,
+-- is_metered (function), policy (see delivery.lua).
 function Adapter.newService(opts)
     local DataStorage = require("datastorage")
     local Device = require("device")
@@ -39,7 +40,8 @@ function Adapter.newService(opts)
         fs = fs,
         device_model = Device.model,
         download_dir = opts.download_dir,
-        network = { isOnline = function() return NetworkMgr:isConnected() end },
+        network = { isOnline = function() return NetworkMgr:isConnected() end, isMetered = opts.is_metered },
+        policy = opts.policy,
         logger = require("logger"),
     })
 end
