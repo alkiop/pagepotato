@@ -118,6 +118,14 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.are.equal(0, #assert(svc.requests:poll()).fulfilled)
     end)
 
+    it("gives up on a delivered book that isn't in this reader's library", function()
+        assert(svc.requests:poll())
+        local id = assert(svc.requests:submit({ provider = "openLibrary", providerId = "OL9", title = "Hidden" })).request.id
+        server.control("POST", "requests/" .. id, { status = "available", matchedBookId = 999 })
+        assert.are.equal("not_found", assert(svc.requests:pollAndDeliver()).downloads[1].error.kind)
+        assert.are.equal(0, #assert(svc.requests:pollAndDeliver()).downloads)
+    end)
+
     it("joins another reader's request, and leaves it without cancelling it for them", function()
         local wanted = { provider = "openLibrary", providerId = "OL1", title = "Shared", authors = { "Ann Author" } }
         local bob = Build.service({ transport = Transport.new(), server = server.url })

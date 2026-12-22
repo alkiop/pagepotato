@@ -572,17 +572,19 @@ function Requests:poll()
     return { items = page.items or {}, total = page.total, changed = changed, fulfilled = fulfilled }
 end
 
-function Requests:markHandled(id)
+--- outcome: true, or "missing" when the reader's account has no such book.
+function Requests:markHandled(id, outcome)
     local entry = self:known()[tostring(id)]
     if entry then
-        entry.handled = true
+        entry.handled = outcome or true
         self.ctx.store:markDirty()
         self.ctx.store:save()
     end
 end
 
 --- Polls, then downloads every newly fulfilled book through the delivery
--- module (which applies the connectivity policy). Returns the poll result plus
+-- module (which applies the connectivity policy). Tries again at the next poll unless
+-- that can't help: the book is in a library this reader can't see, or has no file to read. Returns the poll result plus
 -- `downloads` = { { request_id, book_id, result | error } }.
 function Requests:pollAndDeliver()
     local result, err = self:poll()
@@ -591,7 +593,8 @@ function Requests:pollAndDeliver()
     for _, item in ipairs(result.fulfilled) do
         local download, download_err = self.ctx.delivery:downloadBook(item.fulfilled_book_id)
         table.insert(result.downloads, { request_id = item.id, book_id = item.fulfilled_book_id, result = download, error = download_err })
-        if download then self:markHandled(item.id) end
+        if download or download_err.kind == "unsupported" then self:markHandled(item.id)
+        elseif download_err.kind == "not_found" then self:markHandled(item.id, "missing") end
     end
     return result
 end

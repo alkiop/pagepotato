@@ -1,5 +1,6 @@
 -- luacheck: std +busted
 local Build = require("helpers/build")
+local Errors = require("apps/margin/bookorbit/errors")
 local FakeTransport = require("helpers/fake_transport")
 local Requests = require("apps/margin/bookorbit/requests")
 
@@ -279,6 +280,20 @@ describe("Margin BookOrbit requests", function()
         assert.are.same({ 30 }, downloaded)
         assert.truthy(result.downloads[1].result)
         assert.is_true(svc.requests:known()["3"].handled)
+    end)
+
+    it("stops asking for a delivered book this account can't see, but not after a dropped connection", function()
+        assert(svc.requests:poll())
+        items = { { id = 3, status = "available", matchedBookId = 30 }, { id = 4, status = "available", matchedBookId = 40 } }
+        local asked = {}
+        svc.ctx.delivery.downloadBook = function(_, book_id)
+            table.insert(asked, book_id)
+            return nil, Errors.new(book_id == 30 and "not_found" or "timeout")
+        end
+        assert(svc.requests:pollAndDeliver())
+        assert(svc.requests:pollAndDeliver())
+        assert.are.same({ 30, 40, 40 }, asked)
+        assert.are.equal("missing", svc.requests:known()["3"].handled)
     end)
 
     it("never calls admin, fulfilment, release or indexer routes", function()

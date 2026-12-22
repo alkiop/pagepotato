@@ -209,7 +209,11 @@ function Store:tapped(item)
         })
     end
     local id = item.fulfilled_book_id
-    if id then return app:open(app.books:get(id) or { id = id, title = item.title, authors = item.authors }) end
+    local book = id and app.books:get(id)
+    local missing = (requests:known()[tostring(item.id)] or {}).handled == "missing"
+    if book or id and not missing then
+        return app:open(book or { id = id, title = item.title, authors = item.authors })
+    end
     local _, sentence = Service.describe(item, by(item))
     local settled = item.status == "available" or item.status == "rejected" or item.status == "failed"
     kit.ask(sentence, {
