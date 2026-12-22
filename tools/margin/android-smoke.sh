@@ -79,6 +79,8 @@ wait_for_app
 check "app starts and runs Lua" 0 $?
 sleep 5
 shot 01-first-start
+sleep 60 # Let the screens' own timers run.
+check "alive after 60 s on the wizard" true "$(lua true)"
 pid="$(adb shell pidof "${PKG}" | tr -d '\r')"
 check "process alive" '[0-9]+' "${pid}"
 
@@ -104,6 +106,9 @@ adb shell pm grant "${PKG}" android.permission.ACCESS_FINE_LOCATION
 check "location permission after" true "$(lua 'system.permissions.has("location")')"
 adb shell cmd location set-location-enabled true
 check "location on" true "$(lua 'system.locationEnabled()')"
+sleep 60
+check "alive 60 s after granting location" true "$(lua true)"
+shot 02b-location-granted
 
 check "set sleep timeout" 'true 7' "$(lua 'system.setScreenTimeout(7), system.getScreenTimeout()')"
 adb shell settings put system screen_off_timeout 1800000
