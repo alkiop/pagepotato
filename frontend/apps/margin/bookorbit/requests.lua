@@ -1,0 +1,424 @@
+--[[--
+Book requests: find a book, check availability, file a request, follow it.
+
+Uses the API key (docs/bookorbit-api.md, section 3.8). Content policy
+(CLAUDE.md section 2): Margin only files requests and reads their status. It
+never calls /admin/book-requests, /book-request-fulfilment, release search,
+indexers or grab routes; what BookOrbit does with a request is configured
+server-side.
+
+Search runs over BookOrbit's metadata search, which is an SSE stream
+(GET /metadata-fetch/stream). Fulfilled requests (status `available` with
+`matchedBookId`) are reported by poll() so the shell can download them.
+]]
+
+local Errors = require("apps/margin/bookorbit/errors")
+local Sse = require("apps/margin/bookorbit/sse")
+
+local Requests = {}
+Requests.__index = Requests
+
+-- BookOrbit status -> Margin's four states (CLAUDE.md section 4, Requests).
+Requests.STATUS_MAP = {
+    pending = "pending",
+    approved = "approved",
+    searching = "approved",
+    grabbed = "approved",
+    downloading = "approved",
+    importing = "approved",
+    needs_review = "approved",
+    available = "fulfilled",
+    rejected = "declined",
+    cancelled = "declined",
+    failed = "declined",
+}
+
+Requests.SEARCH_TIMEOUT = 45
+Requests.SEARCH_IDLE_TIMEOUT = 20
+Requests.RESULTS_PER_PROVIDER = 20
+Requests.MAX_METADATA_SOURCES = 20
+Requests.POLL_LIMIT = 50
+
+function Requests.new(ctx)
+    return setmetatable({ ctx = ctx }, Requests)
+end
+
+--- BookOrbit status -> "pending" | "approved" | "fulfilled" | "declined".
+function Requests.label(status)
+    return Requests.STATUS_MAP[status] or "pending"
+end
+
+--- The book a fulfilled request delivered. All fulfilment paths in BookOrbit
+-- 3.13 set matchedBookId; targetBookId is only the book a new medium joins.
+function Requests.fulfilledBookId(item)
+    if type(item) ~= "table" or item.status ~= "available" then return nil end
+    return tonumber(item.matchedBookId) or tonumber(item.targetBookId)
+end
+
+--- Adds Margin's view of a request to the server item.
+function Requests.decorate(item)
+    if type(item) ~= "table" then return item end
+    item.margin_state = Requests.label(item.status)
+    item.fulfilled_book_id = Requests.fulfilledBookId(item)
+    return item
+end
+
+---------------------------------------------------------------------------
+-- Search
+---------------------------------------------------------------------------
+
+--- Metadata providers enabled on the server, as { key = label }.
+function Requests:providers()
+    if self.provider_labels then return self.provider_labels end
+    local body, err = self.ctx.http:call("GET", "/metadata-fetch/providers", { auth = "key" })
+    if not body then return nil, err end
+    local labels = {}
+    for _, provider in ipairs(body) do
+        if type(provider) == "table" and provider.key then labels[provider.key] = provider.label or provider.key end
+    end
+    self.provider_labels = labels
+    return labels
+end
+
+--- Searches BookOrbit's metadata providers.
+-- query: title, author, isbn (at least one).
+-- opts: on_candidate(candidate) (optional; return false to stop early),
+--   timeout (seconds, whole stream), media_kind (default "ebook").
+-- Returns { candidates = {...}, providers = { {provider, outcome} },
+--   complete = bool, stopped = bool } or nil, Error.
+function Requests:search(query, opts)
+    opts = opts or {}
+    query = query or {}
+    local has_query = false
+    for _, field in ipairs({ "title", "author", "isbn" }) do
+        if type(query[field]) == "string" and query[field]:match("%S") then has_query = true end
+    end
+    if not has_query then
+        return nil, Errors.new("invalid_input", { message = "search needs a title, author or ISBN" })
+    end
+
+    local candidates, statuses, seen = {}, {}, {}
+    local stopped_by_caller = false
+    local parse_errors = 0
+    local json = self.ctx.json
+
+    local parser = Sse.new(function(event)
+        if event.event == "provider-status" then
+            local status = json:decode(event.data)
+            if type(status) == "table" then table.insert(statuses, status) end
+            return true
+        end
+        if event.event ~= "message" then return true end
+        local candidate = json:decode(event.data)
+        if type(candidate) ~= "table" or not candidate.provider or not candidate.providerId then
+            parse_errors = parse_errors + 1
+            return true
+        end
+        local key = tostring(candidate.provider) .. "\0" .. tostring(candidate.providerId)
+        if seen[key] then return true end
+        seen[key] = true
+        table.insert(candidates, candidate)
+        if opts.on_candidate and opts.on_candidate(candidate) == false then
+            stopped_by_caller = true
+            return false
+        end
+        return true
+    end)
+
+    local response, err = self.ctx.http:request({
+        method = "GET",
+        path = "/metadata-fetch/stream",
+        auth = "key",
+        accept = "text/event-stream",
+        query = {
+            title = query.title,
+            author = query.author,
+            isbn = query.isbn,
+            mediaKind = opts.media_kind or "ebook",
+            resultsPerProvider = Requests.RESULTS_PER_PROVIDER,
+        },
+        timeout = { block = opts.idle_timeout or Requests.SEARCH_IDLE_TIMEOUT, total = opts.timeout or Requests.SEARCH_TIMEOUT },
+        sink = function(chunk)
+            if not parser:feed(chunk) then return nil, "stopped" end
+            return true
+        end,
+    })
+    parser:finish()
+
+    if not response then
+        if stopped_by_caller then
+            return { candidates = candidates, providers = statuses, complete = false, stopped = true }
+        end
+        -- A stream cut by the idle or total timeout still has whatever arrived.
+        if err.kind == "timeout" and #candidates > 0 then
+            return { candidates = candidates, providers = statuses, complete = false, stopped = false, timed_out = true }
+        end
+        return nil, err
+    end
+    return { candidates = candidates, providers = statuses, complete = true, stopped = false, parse_errors = parse_errors }
+end
+
+---------------------------------------------------------------------------
+-- Availability and submission
+---------------------------------------------------------------------------
+
+--- items: list of { title, author?, isbn13?, providerKey?, providerId? } (max 50).
+-- Returns a list aligned with items of { ownedBookId, existingRequestId,
+-- existingRequestStatus, alreadySubscribed }, or nil, Error.
+function Requests:availability(items, media_kind)
+    if #items > 50 then
+        return nil, Errors.new("invalid_input", { message = "availability takes at most 50 items" })
+    end
+    local wire = {}
+    for _, item in ipairs(items) do
+        table.insert(wire, {
+            title = item.title,
+            author = item.author,
+            isbn13 = item.isbn13,
+            providerKey = item.providerKey,
+            providerId = item.providerId,
+            mediaKind = item.mediaKind or media_kind or "ebook",
+        })
+    end
+    local body, err = self.ctx.http:call("POST", "/book-requests/availability", { auth = "key", body = { items = wire } })
+    if not body then return nil, err end
+    if type(body) ~= "table" then
+        return nil, Errors.new("invalid_response", { message = "availability answer is not a list" })
+    end
+    return body
+end
+
+--- Availability for one search candidate.
+function Requests:candidateAvailability(candidate)
+    local list, err = self:availability({ {
+        title = candidate.title or candidate.displayTitle or "",
+        author = candidate.authors and candidate.authors[1] or nil,
+        isbn13 = candidate.isbn13,
+        providerKey = candidate.provider,
+        providerId = candidate.providerId,
+    } })
+    if not list then return nil, err end
+    return list[1]
+end
+
+--- Builds the POST /book-requests body from a search candidate, the way the
+-- web request form does (metadataSources from the chosen candidate and others
+-- describing the same book).
+-- opts: note, preferred_formats, others (more candidates of the same book),
+--   provider_labels ({ key = label }).
+function Requests.buildSubmission(candidate, opts)
+    opts = opts or {}
+    local labels = opts.provider_labels or {}
+    local sources = {}
+    local list = { candidate }
+    for _, other in ipairs(opts.others or {}) do
+        if other.provider ~= candidate.provider or other.providerId ~= candidate.providerId then
+            table.insert(list, other)
+        end
+    end
+    for index = 1, math.min(#list, Requests.MAX_METADATA_SOURCES) do
+        local item = list[index]
+        table.insert(sources, {
+            providerKey = item.provider,
+            providerId = tostring(item.providerId),
+            providerLabel = labels[item.provider] or tostring(item.provider),
+            isbn10 = item.isbn10,
+            isbn13 = item.isbn13,
+        })
+    end
+    local title = candidate.title or candidate.displayTitle
+    local body = {
+        mediaKind = "ebook",
+        title = title,
+        subtitle = candidate.subtitle,
+        authors = candidate.authors,
+        seriesName = candidate.seriesName,
+        seriesIndex = type(candidate.seriesIndex) == "number" and candidate.seriesIndex % 1 == 0 and candidate.seriesIndex or nil,
+        isbn10 = candidate.isbn10,
+        isbn13 = candidate.isbn13,
+        publishedYear = candidate.publishedYear,
+        language = candidate.language,
+        coverUrl = type(candidate.coverUrl) == "string" and candidate.coverUrl:match("^https?://") and candidate.coverUrl or nil,
+        providerKey = candidate.provider,
+        providerId = tostring(candidate.providerId),
+        metadataSources = sources,
+        preferredFormats = opts.preferred_formats or { "epub" },
+        note = opts.note,
+    }
+    return body
+end
+
+--- Files a request. Returns { request = item, subscribed = bool } or nil, Error.
+-- With opts.queue_if_offline, a transient failure queues the request in the
+-- outbox; replay is idempotent (it checks availability first).
+function Requests:submit(candidate, opts)
+    opts = opts or {}
+    if not (candidate.title or candidate.displayTitle) then
+        return nil, Errors.new("invalid_input", { message = "candidate has no title" })
+    end
+    if not opts.provider_labels then opts.provider_labels = self:providers() or {} end
+    local body = Requests.buildSubmission(candidate, opts)
+    local result, err = self.ctx.http:call("POST", "/book-requests", { auth = "key", body = body })
+    if result then
+        Requests.decorate(result.request)
+        self:rememberItem(result.request)
+        return result
+    end
+    if err.transient and opts.queue_if_offline then
+        local key = "request:" .. tostring(candidate.provider) .. ":" .. tostring(candidate.providerId)
+        self.ctx.outbox:enqueue("request", key, { body = body })
+        return { queued = true, error = err }
+    end
+    return nil, err
+end
+
+--- Outbox handler: re-submits a queued request unless it already exists.
+function Requests:replay(item)
+    local body = item.body
+    local availability = self:availability({ {
+        title = body.title, author = body.authors and body.authors[1], isbn13 = body.isbn13,
+        providerKey = body.providerKey, providerId = body.providerId,
+    } })
+    if availability and availability[1] then
+        local found = availability[1]
+        if found.ownedBookId or (found.existingRequestId and found.alreadySubscribed) then
+            return "dropped"
+        end
+    end
+    local result, err = self.ctx.http:call("POST", "/book-requests", { auth = "key", body = body })
+    if not result then return nil, err end
+    self:rememberItem(Requests.decorate(result.request))
+    return true
+end
+
+---------------------------------------------------------------------------
+-- Listing and status
+---------------------------------------------------------------------------
+
+--- params: page, limit, status, sortBy (createdAt|title|status...), sortDir, includeDismissed.
+-- Returns { items, total } with items decorated, or nil, Error.
+function Requests:list(params)
+    params = params or {}
+    local query = {
+        page = params.page or 1,
+        limit = params.limit or 20,
+        status = params.status,
+        mediaKind = params.mediaKind,
+        sortBy = params.sortBy or "createdAt",
+        sortDir = params.sortDir or "desc",
+        includeDismissed = params.includeDismissed and "true" or nil,
+    }
+    local body, err = self.ctx.http:call("GET", "/book-requests", { auth = "key", query = query })
+    if not body then return nil, err end
+    for _, item in ipairs(body.items or {}) do Requests.decorate(item) end
+    return body
+end
+
+function Requests:get(id)
+    local body, err = self.ctx.http:call("GET", "/book-requests/" .. tostring(id), { auth = "key" })
+    if not body then return nil, err end
+    return Requests.decorate(body)
+end
+
+function Requests:summary()
+    return self.ctx.http:call("GET", "/book-requests/summary", { auth = "key" })
+end
+
+--- Cancels the user's own request. Files already imported stay (deleteFiles = false).
+function Requests:cancel(id)
+    local body, err = self.ctx.http:call("POST", "/book-requests/" .. tostring(id) .. "/cancel", {
+        auth = "key", body = { deleteFiles = false },
+    })
+    if not body then return nil, err end
+    return Requests.decorate(body)
+end
+
+--- Hides a request from the user's own list.
+function Requests:dismiss(id)
+    return self.ctx.http:call("POST", "/book-requests/" .. tostring(id) .. "/dismiss", { auth = "key" })
+end
+
+---------------------------------------------------------------------------
+-- Change detection for the sync triggers
+---------------------------------------------------------------------------
+
+function Requests:known()
+    local state = self.ctx.store:ns("requests")
+    if type(state.items) ~= "table" then state.items = {} end
+    return state.items
+end
+
+function Requests:rememberItem(item)
+    if type(item) ~= "table" or not item.id then return end
+    local known = self:known()
+    local key = tostring(item.id)
+    local previous = known[key] or {}
+    known[key] = {
+        status = item.status,
+        updatedAt = item.updatedAt,
+        handled = previous.handled,
+        title = item.title,
+    }
+    self.ctx.store:markDirty()
+end
+
+--- Polls the first page of the user's requests (there is no updatedSince
+-- filter, so changes are found by comparing with the last poll).
+-- Returns { items, changed = { item... }, fulfilled = { item... } } or nil, Error.
+-- `fulfilled` lists requests that became available and were not yet handled:
+-- download fulfilled_book_id, then call markHandled(id).
+function Requests:poll()
+    local page, err = self:list({ limit = Requests.POLL_LIMIT, sortBy = "createdAt", sortDir = "desc" })
+    if not page then return nil, err end
+    local known = self:known()
+    local state = self.ctx.store:ns("requests")
+    -- The first poll on a device only learns what exists: requests fulfilled
+    -- before Margin was set up are not downloaded wholesale.
+    local seeding = not state.seeded
+    local changed, fulfilled = {}, {}
+    for _, item in ipairs(page.items or {}) do
+        local key = tostring(item.id)
+        local previous = known[key]
+        if not previous or previous.status ~= item.status or previous.updatedAt ~= item.updatedAt then
+            table.insert(changed, item)
+        end
+        self:rememberItem(item)
+        if item.fulfilled_book_id and not known[key].handled then
+            if seeding and not previous then
+                known[key].handled = true
+            else
+                table.insert(fulfilled, item)
+            end
+        end
+    end
+    state.seeded = true
+    self.ctx.store:markDirty()
+    self.ctx.store:save()
+    return { items = page.items or {}, total = page.total, changed = changed, fulfilled = fulfilled }
+end
+
+function Requests:markHandled(id)
+    local entry = self:known()[tostring(id)]
+    if entry then
+        entry.handled = true
+        self.ctx.store:markDirty()
+        self.ctx.store:save()
+    end
+end
+
+--- Polls, then downloads every newly fulfilled book through the delivery
+-- module (which applies the connectivity policy). Returns the poll result plus
+-- `downloads` = { { request_id, book_id, result | error } }.
+function Requests:pollAndDeliver()
+    local result, err = self:poll()
+    if not result then return nil, err end
+    result.downloads = {}
+    for _, item in ipairs(result.fulfilled) do
+        local download, download_err = self.ctx.delivery:downloadBook(item.fulfilled_book_id)
+        table.insert(result.downloads, { request_id = item.id, book_id = item.fulfilled_book_id, result = download, error = download_err })
+        if download then self:markHandled(item.id) end
+    end
+    return result
+end
+
+return Requests
