@@ -15,6 +15,7 @@ routes answer 400 to query parameters they don't know.
 Test controls (not part of BookOrbit):
     POST /__mock/reset
     POST /__mock/requests/<id>   {"status": "available", "matchedBookId": 2}
+    POST /__mock/failing         {"providers": ["google"]}   sources that fail in every search
     POST /__mock/annotations/<hash>  {"add": [...]}   queued for the next exchange
     GET  /__mock/covers/<name>   a --demo cover, where search results and requests point coverUrl
     GET  /__mock/state           what the server received (progress, annotations,
@@ -158,6 +159,7 @@ class State:
                    "bulk": [], "last_headers": {}}
         self.requests = {}
         self.hidden = set()  # (request id, user id)
+        self.failing = []
         self.settings = {}
         self.next_request = 1
         if DEMO:
@@ -640,6 +642,9 @@ class Handler(BaseHTTPRequestHandler):
             item.update(body)
             item["updatedAt"] = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(time.time() + len(str(item))))
             return self.send(200, item)
+        if path == "failing":
+            STATE.failing = body["providers"]
+            return self.send(200, {})
         m = re.fullmatch(r"annotations/([0-9a-f]{32})", path)
         if m:
             STATE.ko["inject"][m.group(1)] = body
@@ -794,7 +799,7 @@ class Handler(BaseHTTPRequestHandler):
             found = [{"provider": "openLibrary", "providerId": "OL%d" % i, "title": t, "authors": ["Some Author"]}
                      for i, t in enumerate((title, title + " II"), 1)]
         found = found[:number(query, "resultsPerProvider", 20)]
-        events = 'event: provider-status\ndata: {"provider":"openLibrary","outcome":"ok"}\n\n'
+        events = "".join('event: provider-status\ndata: {"provider":"%s","outcome":"failed"}\n\n' % p for p in STATE.failing)
         events += "".join("data: %s\n\n" % json.dumps(self.with_cover(c)) for c in found)
         self.send(200, raw=events.encode(), ctype="text/event-stream")
 

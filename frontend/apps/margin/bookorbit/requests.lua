@@ -33,7 +33,7 @@ Requests.STATUS_MAP = {
     failed = "declined",
 }
 
-Requests.SEARCH_TIMEOUT = 45
+Requests.SEARCH_TIMEOUT = 20 -- BookOrbit gives most sources 15 s; the stream stays open for the slowest one
 Requests.SEARCH_IDLE_TIMEOUT = 20
 Requests.RESULTS_PER_PROVIDER = 20
 Requests.MAX_METADATA_SOURCES = 20
@@ -215,7 +215,7 @@ function Requests:search(query, opts)
             return { candidates = candidates, providers = statuses, complete = false, stopped = true }
         end
         -- A stream cut by the idle or total timeout still has whatever arrived.
-        if err.kind == "timeout" and #candidates > 0 then
+        if err.kind == "timeout" and #candidates + #statuses > 0 then
             return { candidates = candidates, providers = statuses, complete = false, stopped = false, timed_out = true }
         end
         return nil, err
@@ -234,6 +234,10 @@ local function titleOf(record)
 end
 local function within(text, limit)
     return type(text) == "string" and #text <= limit and text or nil
+end
+
+local function outboxKey(candidate)
+    return "request:" .. tostring(candidate.provider) .. ":" .. tostring(candidate.providerId)
 end
 
 -- The most telling record first: an ISBN finds the right book, the rest is for show.
@@ -305,6 +309,33 @@ function Requests.availabilityItem(candidate)
         providerKey = candidate.provider,
         providerId = candidate.providerId,
     }
+end
+
+--- Marks groups with what the library and the reader's requests already hold: owned (a book
+-- id), requested (by this reader), asked (by anyone). Any record of a book will do: the library
+-- may have it under another ISBN. Returns false when BookOrbit couldn't say.
+function Requests:checkGroups(groups)
+    local wire, group_of = {}, {}
+    local function add(group, record)
+        if #wire == 50 then return end
+        table.insert(wire, Requests.availabilityItem(record))
+        table.insert(group_of, group)
+    end
+    for _, group in ipairs(groups) do
+        add(group, group.candidate)
+        group.requested = self.ctx.outbox:get(outboxKey(group.candidate)) ~= nil
+    end
+    for _, group in ipairs(groups) do
+        for _, record in ipairs(group.others) do add(group, record) end
+    end
+    local known = #wire == 0 and {} or self:availability(wire)
+    for i, state in ipairs(known or {}) do
+        local group = group_of[i]
+        group.owned = group.owned or state.ownedBookId
+        group.requested = group.requested or state.alreadySubscribed
+        group.asked = group.asked or state.existingRequestId
+    end
+    return known ~= nil
 end
 
 --- Availability for one search candidate.
@@ -387,8 +418,7 @@ function Requests:submit(candidate, opts)
         return result
     end
     if err.transient and opts.queue_if_offline then
-        local key = "request:" .. tostring(candidate.provider) .. ":" .. tostring(candidate.providerId)
-        self.ctx.outbox:enqueue("request", key, { body = body })
+        self.ctx.outbox:enqueue("request", outboxKey(candidate), { body = body })
         return { queued = true, error = err }
     end
     return nil, err

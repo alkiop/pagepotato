@@ -64,15 +64,20 @@ end
 
 local Results = kit.Screen:extend{ page = 1, live = true, turn = turn }
 
---- results: { { candidate, others, owned, requested }, ... }
+--- results: Requests.group's, marked by checkGroups. partial: a source didn't answer.
+-- unchecked: BookOrbit couldn't say what the library has.
 function Results:build(width, height)
     if #self.results == 0 then
-        return kit.col{ kit.v("l"), kit.para("BookOrbit found nothing for " .. self.title .. ". Try the full title, or the ISBN.", "prose", width) }
+        return kit.col{ kit.v("l"), kit.para(self.partial and "Some book sources didn't answer. Try again in a few minutes." or "BookOrbit found nothing for " .. self.title .. ". Try the full title, or the ISBN.", "prose", width) }
     end
-    return pagedRows(self, self.results, width, height, function(result, row_h)
+    local foot = self.partial and kit.note(width, "Some sources didn't answer, so this may not be everything.") or kit.v(0)
+    return kit.col{ pagedRows(self, self.results, width, height - foot:getSize().h, function(result, row_h)
         local book = result.candidate
         local subtitle = table.concat(book.authors or {}, ", ")
         if book.publishedYear then subtitle = subtitle .. (subtitle ~= "" and ", " or "") .. book.publishedYear end
+        if result.asked and not result.requested and not result.owned then
+            subtitle = subtitle .. (subtitle ~= "" and " · " or "") .. "Someone has asked for this"
+        end
         local state = result.owned and "In library" or result.requested and "Requested"
         return kit.entry(width, row_h, {
             title = book.title or book.displayTitle, subtitle = subtitle,
@@ -83,14 +88,15 @@ function Results:build(width, height)
                 if owned then app:push(require("apps/margin/screens/book"):new{ book = owned }) end
             elseif not result.requested then self:confirm(result) end
         end)
-    end)
+    end), foot }
 end
 
 function Results:confirm(result)
     local book = result.candidate
     local languages = app.service.requests:languageChoices({ book, unpack(result.others) })
     local language = languages[1]
-    kit.ask("Request " .. by({ title = book.title or book.displayTitle, authors = book.authors }) .. "?", {
+    kit.ask("Request " .. by({ title = book.title or book.displayTitle, authors = book.authors }) .. "?"
+        .. (self.unchecked and "\n\nPotato couldn't check whether your library already has it." or ""), {
         { "Cancel" },
         { "Request", function()
             local sent, err = app:busy("Sending your request", function()
@@ -108,6 +114,8 @@ function Results:confirm(result)
             self:update()
             if sent.queued then
                 kit.ask("Can't reach your library right now. Potato sends this request at the next sync.", { { "OK" } })
+            elseif sent.subscribed then
+                kit.ask("Added you to the request that was already there.", { { "OK" } })
             end
         end },
     }, #languages > 1 and function(_, sheet)
@@ -127,20 +135,14 @@ local function search(query)
         local isbn = (#digits == 13 or #digits == 10) and digits:match("^%d+[%dXx]$")
         local found, search_err = requests:search(isbn and { isbn = isbn } or { title = query })
         if not found then return nil, search_err end
-        local groups, wire = Service.group(found.candidates), {}
-        for i, group in ipairs(groups) do wire[i] = Service.availabilityItem(group.candidate) end
-        -- Without an answer every row says Request; the server settles duplicates itself.
-        local known = #wire > 0 and requests:availability(wire) or {}
-        for i, group in ipairs(groups) do
-            local state = known[i] or {}
-            group.owned = state.ownedBookId
-            group.requested = state.alreadySubscribed
-                or app.service.outbox:get("request:" .. group.candidate.provider .. ":" .. group.candidate.providerId) ~= nil
-        end
-        return groups
+        local groups = Service.group(found.candidates)
+        return {
+            title = "“" .. query .. "”", results = groups, partial = found.timed_out or #found.providers > 0,
+            unchecked = not requests:checkGroups(groups),
+        }
     end)
     if not results then return complain(err) end
-    app:push(Results:new{ title = "“" .. query .. "”", results = results })
+    app:push(Results:new(results))
 end
 
 ---------------------------------------------------------------------------

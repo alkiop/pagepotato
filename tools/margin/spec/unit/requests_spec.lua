@@ -159,6 +159,27 @@ describe("Margin BookOrbit requests", function()
         assert.are.same({ "en", "fr", "de" }, requests:languageChoices(records("", "es")))
     end)
 
+    it("finds a book the library has under any of its records", function()
+        local groups = {
+            { candidate = { provider = "a", providerId = "1", title = "A" }, others = { { provider = "b", providerId = "2", title = "A" } } },
+            { candidate = { provider = "a", providerId = "3", title = "B" }, others = {} },
+        }
+        assert.is_false(svc.requests:checkGroups(groups)) -- no answer
+        assert.is_nil(groups[1].owned)
+        fake:on("POST", "/api/v1/book%-requests/availability", function(req)
+            local answer = {}
+            for i, item in ipairs(req.body.items) do
+                answer[i] = { ownedBookId = item.providerId == "2" and 7 or nil, existingRequestId = item.providerId == "3" and 9 or nil,
+                    alreadySubscribed = false }
+            end
+            return { status = 200, body = answer }
+        end)
+        assert.is_true(svc.requests:checkGroups(groups))
+        assert.are.equal(7, groups[1].owned)
+        assert.are.equal(9, groups[2].asked)
+        assert.is_false(groups[2].requested)
+    end)
+
     it("submits a request and remembers it", function()
         fake:on("POST", "/api/v1/book%-requests", function(req)
             return { status = 201, body = { request = { id = 5, title = req.body.title, status = "pending", updatedAt = "t1" }, subscribed = false } }
