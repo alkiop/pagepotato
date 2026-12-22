@@ -1,6 +1,6 @@
 # Requests, part two: approving, choosing a copy, scores
 
-Status: **plan only, nothing here is built.** Written 2026-12-22 against BookOrbit 3.13.0. It covers what [requests-plan.md](requests-plan.md) set aside: approval by hand, the found releases and their scores, and what happens after one is chosen.
+Status: **approved and being built**, see section 11 for what changed on the way. Written 2026-12-22 against BookOrbit 3.13.0. It covers what [requests-plan.md](requests-plan.md) set aside: approval by hand, the found releases and their scores, and what happens after one is chosen.
 
 Potato still talks only to the reader's own BookOrbit server. It shows what BookOrbit found and sends the person's choice back; BookOrbit does the searching and fetching. Potato never contacts an indexer, tracker or download client, and never adds, configures or suggests one.
 
@@ -394,3 +394,13 @@ Steps 1 to 4 are the useful whole; 5 completes them. 6 and 7 can wait. Each step
 | D | Show the score as a number or in words? | The number, with the reasons in words behind a tap |
 
 For any of this, a new API key is needed in BookOrbit with those boxes ticked, and a default library set in its request settings saves a question on every approval.
+
+---
+
+## 11. As built
+
+Decisions: A yes, B yes without a PIN, C yes and only for those with the right, D numbers. Changes to the plan above:
+
+- **Copy rows show the source.** Score at the right; under the title: source, format, size, then at most one warning. A long source name is shortened, the rest never. No stated format reads "Format not stated"; a missing size is left out.
+- Several formats are all shown, up to three, then "+2".
+- "Few people share it" goes before "Language not stated": many sources never state a language.

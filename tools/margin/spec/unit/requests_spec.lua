@@ -314,7 +314,84 @@ describe("Margin BookOrbit requests", function()
         assert.are.same({ approve = true, choose = true, me = 7 }, svc.requests:rights())
     end)
 
-    it("never calls admin, fulfilment, release or indexer routes", function()
+    it("says what a request waits for, and only to those who may do it", function()
+        local function task(rights, item)
+            svc.requests:setRights({ id = 7, rights = rights })
+            return svc.requests:task(item)
+        end
+        local approver, chooser, reader = { approve = true }, { choose = true }, {}
+        for status, tasks in pairs({
+            pending = { "approve", nil }, approved = { "choose", "choose" }, failed = { "choose", "choose" },
+            needs_review = { "review", "review" }, downloading = {}, available = {}, rejected = {},
+        }) do
+            local item = { status = status, userId = 7 }
+            assert.are.equal(tasks[1], task(approver, item))
+            assert.are.equal(tasks[2], task(chooser, item))
+            assert.is_nil(task(reader, item))
+        end
+        assert.is_nil(task(chooser, { status = "approved", userId = 8 }))
+        assert.are.equal("choose", task(chooser, { status = "approved", userId = 8, fulfillerUserId = 7 }))
+        assert.is_nil(task(chooser, { status = "approved", userId = 7, fulfillerUserId = 8 }))
+    end)
+
+    it("describes a copy by format, size and at most one warning", function()
+        local function copy(change)
+            local out = { title = "Emma", formats = { "epub" }, sizeBytes = 600000, language = "en", seeders = 40,
+                reasons = { { code = "authorMatch", points = 61 }, { code = "expectedSize", points = 10 } } }
+            for key, value in pairs(change) do out[key] = value end
+            return out
+        end
+        local function facts(change) return (Requests.describeCopy(copy(change))) end
+        assert.are.equal("EPUB · 600 KB", facts({}))
+        assert.are.equal("EPUB, MOBI, AZW3 +1 · 1.5 MB", facts({ formats = { "epub", "mobi", "azw3", "pdf" }, sizeBytes = 1500000 }))
+        local bare = copy({ formats = {}, sizeBytes = 0 })
+        bare.sizeBytes, bare.language, bare.seeders = nil, nil, nil
+        assert.are.equal("Format not stated · Language not stated", (Requests.describeCopy(bare)))
+        assert.are.equal("Format not stated · 38 MB", facts({ formats = {}, sizeBytes = 38000000 }))
+        assert.are.equal("EPUB", facts({ sizeBytes = 0 }))
+        -- In this order: each case also has every later warning.
+        local reasons = { { code = "titleMatch", points = 18 }, { code = "suspiciousSize", points = -25 }, { code = "likelySeveralBooks", points = -5 } }
+        local worst = copy({ tried = true, vipOnly = true, reasons = reasons, abridged = true, seeders = 3, language = "", fileCount = 31 })
+        local function warning() return (Requests.describeCopy(worst)):match("600 KB · (.*)") end
+        assert.are.equal("Already tried", warning())
+        worst.tried = nil
+        assert.are.equal("Needs a paid account", warning())
+        worst.vipOnly = false
+        assert.are.equal("Probably another book", warning())
+        reasons[1].points = 61
+        assert.are.equal("Unlikely size", warning())
+        table.remove(reasons, 2)
+        assert.are.equal("May be several books", warning())
+        table.remove(reasons, 2)
+        assert.are.equal("Abridged", warning())
+        worst.abridged = nil
+        assert.are.equal("Few people share it", warning())
+        worst.seeders = nil
+        assert.are.equal("Language not stated", warning())
+
+        assert.are.equal("The title and author match. The format is EPUB. 600 KB is a normal size for a book. It's in English. 40 people share it.",
+            (select(2, Requests.describeCopy(copy({})))))
+        assert.truthy(select(2, Requests.describeCopy(copy({ seeders = 1 }))):find("1 person shares it.", 1, true))
+    end)
+
+    it("notices a right that was withdrawn, and only that", function()
+        svc.requests:setRights({ id = 7, rights = { approve = true, choose = false } })
+        local permissions = { "book_request_access", "manage_book_requests" }
+        fake:on("GET", "/api/v1/auth/me", function() return { status = 200, body = { id = 7, name = "Ann", permissions = permissions } } end)
+        fake:on("POST", "/api/v1/admin/book%-requests/(%d+)/approve", function()
+            return { status = 403, body = { message = "No access to this library" } }
+        end)
+        local _, err = svc.requests:approve({ id = 3 }, 9)
+        assert.are.equal("forbidden", err.kind)
+        assert.is_nil(err.code)
+        assert.is_true(svc.requests:rights().approve)
+        permissions = { "book_request_access" }
+        _, err = svc.requests:approve({ id = 3 }, 9)
+        assert.are.equal("RIGHT_WITHDRAWN", err.code)
+        assert.is_false(svc.requests:rights().approve)
+    end)
+
+    it("stays off the approver's and release routes unless asked", function()
         items = { { id = 1, status = "available", matchedBookId = 1 } }
         svc.ctx.delivery.downloadBook = function() return { path = "/x" } end
         fake:on("POST", "/api/v1/book%-requests", function() return { status = 201, body = { request = { id = 9 } } } end)

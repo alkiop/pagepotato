@@ -143,6 +143,71 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.are.equal("cancelled", assert(bob.requests:cancel(id)).status)
     end)
 
+    local function as(letter)
+        local other = Build.service({ transport = Transport.new(), server = server.url })
+        other:setCredentials({ api_key = "bok_" .. letter:rep(49) })
+        other.requests:setRights(assert(other.auth:validateKey()))
+        return other.requests
+    end
+    local emma = { provider = "openLibrary", providerId = "OL1", title = "Emma", authors = { "Jane Austen" } }
+
+    it("approves, declines, and finds a request someone else handled", function()
+        local item = assert(svc.requests:submit(emma)).request
+        local refused = assert(svc.requests:submit({ provider = "openLibrary", providerId = "OL2", title = "Persuasion", authors = { "Jane Austen" } })).request
+        local cam = as("p")
+        local queue = assert(cam:queue())
+        assert.are.equal(2, #queue)
+        assert.are.equal("approve", cam:task(queue[1]))
+        local libraries, has_default = cam:libraries()
+        assert.is_true(has_default)
+        assert.are.same({ id = 1, name = "Books" }, libraries[1])
+        assert.are.equal("Children", assert(cam:approve(item, 2)).targetLibraryName)
+        local _, err = cam:approve(item, 2)
+        assert.is_true(cam.moved(err))
+        assert(cam:decline(refused, "We have it on paper."))
+        assert.truthy(select(2, svc.requests.describe(assert(svc.requests:get(refused.id)))):find("We have it on paper.", 1, true))
+        assert.are.equal("choose", cam:task(assert(cam:queue())[1]))
+
+        server.control("POST", "libraries", { names = { "Books" }, default = require("cjson").null })
+        libraries, has_default = cam:libraries()
+        assert.is_false(has_default)
+        assert.are.equal(1, #libraries)
+    end)
+
+    it("lists copies, survives a refused one, gets another, and sends back a wrong book", function()
+        local item = assert(svc.requests:submit(emma)).request
+        local cam = as("p")
+        item = assert(cam:approve(item, 1))
+        local found = assert(cam:copies(item))
+        assert.are.equal(8, #found.releases)
+        assert.is_false(found.indexers[2].ok)
+        local paid = found.releases[2]
+        local _, err = cam:choose(item, paid)
+        assert.are.equal("GRAB_VIP_REQUIRED", err.code)
+        item = assert(cam:queue())[1]
+        found = assert(cam:copies(item))
+        assert.is_true(found.releases[2].tried)
+        assert.is_nil(found.releases[1].tried)
+
+        -- Another title is another list; copies from the first are gone.
+        local first = found.releases[1]
+        assert.truthy(assert(cam:copies(item, "The Watsons")).releases[1].title:find("The Watsons", 1, true))
+        _, err = cam:choose(item, first)
+        assert.are.equal("GRAB_RELEASE_REFUSED", err.code)
+        found = assert(cam:copies(item))
+        item = assert(cam:choose(item, found.releases[1]))
+        assert.are.equal("grabbed", item.status)
+        assert.are.equal(0, #assert(cam:queue()))
+        _, err = cam:choose(item, found.releases[1])
+        assert.is_true(cam.moved(err))
+
+        server.control("POST", "requests/" .. item.id, { status = "needs_review" })
+        assert.are.equal("mismatch", assert(cam:review(item)).verification.rows[1].verdict)
+        assert.are.equal("choose", cam:task(assert(cam:discard(item))))
+        server.control("POST", "requests/" .. item.id, { status = "needs_review" })
+        assert.are.equal("available", assert(cam:keep(item)).status)
+    end)
+
     it("never sends both credentials on one request", function()
         assert(svc.capabilities:fetch())
         local headers = server.control("GET", "state").last_headers

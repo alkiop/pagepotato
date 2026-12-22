@@ -1,11 +1,11 @@
 --[[--
-Book requests: find a book, check availability, file a request, follow it.
+Book requests: find a book, check availability, file a request, follow it;
+and, for those allowed to, approve requests and choose among the copies
+BookOrbit found.
 
 Uses the API key (docs/bookorbit-api.md, section 3.8). Content policy
-(CLAUDE.md section 2): Margin only files requests and reads their status. It
-never calls /admin/book-requests, /book-request-fulfilment, release search,
-indexers or grab routes; what BookOrbit does with a request is configured
-server-side.
+(CLAUDE.md section 2): everything here is a call to the reader's own BookOrbit.
+Which sources and download clients it uses is configured there, never here.
 
 Search runs over BookOrbit's metadata search, which is an SSE stream
 (GET /metadata-fetch/stream). Fulfilled requests (status `available` with
@@ -46,6 +46,7 @@ Requests.SEARCH_IDLE_TIMEOUT = 20
 Requests.RESULTS_PER_PROVIDER = 20
 Requests.MAX_METADATA_SOURCES = 20
 Requests.POLL_LIMIT = 50
+Requests.COPIES_TIMEOUT = 90 -- three sources at a time, 20 s each
 
 --- What "Request books in" offers: code, name, and the other codes sources use.
 Requests.LANGUAGES = {
@@ -520,6 +521,176 @@ function Requests:rights() return self.ctx.store:ns("requests").rights or {} end
 function Requests:setRights(user)
     self.ctx.store:ns("requests").rights = { approve = user.rights.approve, choose = user.rights.choose, me = user.id }
     self.ctx.store:markDirty()
+end
+
+---------------------------------------------------------------------------
+-- Approving, and choosing a copy
+---------------------------------------------------------------------------
+
+--- What `item` waits for this reader to do: "approve", "choose", "review" or nil.
+function Requests:task(item)
+    local rights = self:rights()
+    local mine = rights.choose and rights.me and (item.fulfillerUserId or item.userId) == rights.me
+    if not (rights.approve or mine) then return nil end
+    if item.status == "pending" then return rights.approve and "approve" or nil end
+    if item.status == "approved" or item.status == "failed" then return "choose" end
+    return item.status == "needs_review" and "review" or nil
+end
+
+--- A call that needs a right. BookOrbit has the same routes for approvers and for people who handle
+-- their own requests. A refusal asks again what the account may do; a right that is gone has code RIGHT_WITHDRAWN.
+function Requests:handle(method, path, opts)
+    local right = self:rights().approve and "approve" or "choose"
+    opts = opts or {}
+    opts.auth = "key"
+    local body, err = self.ctx.http:call(method,
+        (right == "approve" and "/admin/book-requests" or "/book-request-fulfilment") .. path, opts)
+    if body then return body end
+    if err.kind == "forbidden" then self:checkRight(right, err) end
+    return nil, err
+end
+
+function Requests:checkRight(right, err)
+    local user = self.ctx.auth:validateKey()
+    if user then self:setRights(user) end
+    if not self:rights()[right] then err.code = "RIGHT_WITHDRAWN" end
+end
+
+local function change(self, item, path, opts)
+    local body, err = self:handle("POST", "/" .. item.id .. path, opts)
+    return body and Requests.decorate(body), err
+end
+
+--- Everybody's requests that wait for someone, oldest first.
+function Requests:queue()
+    local body, err = self:handle("GET", "", { query = {
+        view = "needs_action", selfServe = "false", sortBy = "createdAt", sortDir = "asc", limit = Requests.POLL_LIMIT,
+    } })
+    return body and body.items or nil, err
+end
+
+--- Where a book can go: { { id, name }, ... }, BookOrbit's own choice first, and whether it has one.
+function Requests:libraries()
+    local all, err = self.ctx.http:call("GET", "/libraries", { auth = "key" })
+    if not all then return nil, err end
+    local defaults
+    defaults, err = self.ctx.http:call("GET", "/book-requests/default-destinations", { auth = "key" })
+    if not defaults then return nil, err end
+    local libraries, has_default = {}, false
+    for _, library in ipairs(all) do
+        local default = library.id == (defaults.ebook or {}).libraryId
+        has_default = has_default or default
+        if default or not library.readOnly then
+            table.insert(libraries, default and 1 or #libraries + 1, { id = library.id, name = library.name })
+        end
+    end
+    return libraries, has_default
+end
+
+function Requests:approve(item, library_id)
+    return change(self, item, "/approve", { body = { targetLibraryId = library_id } })
+end
+
+function Requests:decline(item, reason)
+    return change(self, item, "/reject", { body = { decisionNote = reason ~= "" and reason or self.ctx.json.null } })
+end
+
+--- What BookOrbit found for a request, best first, asking its sources again. title: search for this instead.
+-- Returns its answer (docs/bookorbit-api.md), with tried = { [indexerId .. title] = true }.
+function Requests:copies(item, title)
+    local path, found, err = "/" .. item.id .. "/releases"
+    local timeout = { block = Requests.COPIES_TIMEOUT, total = Requests.COPIES_TIMEOUT }
+    if title and title ~= item.title then -- the request's ISBN would find the old title
+        found, err = self:handle("POST", path .. "/search", { timeout = timeout, body = { title = title, isbn = self.ctx.json.null } })
+    else
+        found, err = self:handle("GET", path, { timeout = timeout, query = { refresh = "true" } })
+    end
+    if not found then return nil, err end
+    found.tried = {}
+    if item.download then
+        for _, attempt in ipairs(self:handle("GET", "/" .. item.id .. "/attempts") or {}) do
+            found.tried[tostring(attempt.indexerId) .. tostring(attempt.releaseTitle)] = true
+        end
+    end
+    for _, copy in ipairs(found.releases) do copy.tried = found.tried[copy.indexerId .. copy.title] end
+    return found
+end
+
+function Requests:choose(item, copy)
+    return change(self, item, "/grab", {
+        body = { indexerId = copy.indexerId, releaseGuid = copy.guid },
+        timeout = { block = Requests.COPIES_TIMEOUT, total = Requests.COPIES_TIMEOUT }, -- the server fetches from the source first
+    })
+end
+
+--- What arrived, compared with what was asked for.
+function Requests:review(item) return self:handle("GET", "/" .. item.id .. "/review") end
+function Requests:keep(item) return change(self, item, "/force-file") end
+function Requests:discard(item) return change(self, item, "/discard-import") end
+
+local function sizeText(bytes)
+    if bytes >= 1e9 then return ("%.1f GB"):format(bytes / 1e9) end
+    if bytes >= 1e7 then return ("%d MB"):format(bytes / 1e6) end
+    if bytes >= 1e6 then return ("%.1f MB"):format(bytes / 1e6) end
+    return ("%d KB"):format(math.max(1, bytes / 1e3))
+end
+
+--- A found copy in words: the facts that follow the source's name in the list, and a sentence for each part of its score.
+function Requests.describeCopy(copy)
+    local reasons, match, isbn = {}, 0, false
+    for _, reason in ipairs(copy.reasons or {}) do
+        reasons[reason.code] = reason
+        if reason.code:find("Match$") then
+            match = match + reason.points
+            isbn = isbn or reason.code == "isbnMatch"
+        end
+    end
+    local right_book = match >= 40 -- of 61; a title that agrees alone gives 43
+    local size = tonumber(copy.sizeBytes) and copy.sizeBytes > 0 and sizeText(copy.sizeBytes)
+    local formats = {}
+    for i, format in ipairs(copy.formats or {}) do
+        if i <= 3 then table.insert(formats, format:upper()) end
+    end
+    local format = #formats > 0 and table.concat(formats, ", ") .. (#copy.formats > 3 and " +" .. #copy.formats - 3 or "")
+    local language = Requests.languageCode(copy.language)
+    local warning = copy.tried and "Already tried"
+        or copy.vipOnly and "Needs a paid account"
+        or not right_book and "Probably another book"
+        or reasons.suspiciousSize and "Unlikely size"
+        or reasons.likelySeveralBooks and "May be several books"
+        or copy.abridged and "Abridged"
+        or copy.seeders and copy.seeders < 5 and "Few people share it"
+        or not language and "Language not stated"
+
+    local facts = { format or "Format not stated" }
+    if size then table.insert(facts, size) end
+    if warning then table.insert(facts, warning) end
+
+    local sentences = {}
+    local function say(condition, text, ...)
+        if condition then table.insert(sentences, select("#", ...) > 0 and text:format(...) or text) end
+    end
+    say(copy.tried, "BookOrbit already tried this copy.")
+    say(isbn and right_book, "The ISBN matches.")
+    say(not isbn and right_book, reasons.authorMatch and "The title and author match." or "The title matches.")
+    say(not right_book, "The title doesn't match well.")
+    say(true, format and "The format is " .. format .. "." or "The format isn't stated.")
+    say(size and reasons.suspiciousSize, "%s is an unlikely size for a book.", size)
+    say(size and not reasons.suspiciousSize, "%s is a normal size for a book.", size)
+    say(not size, "The size isn't stated.")
+    say(reasons.likelySeveralBooks, "With %s files it may be several books.", copy.fileCount or "many")
+    say(copy.abridged, "It's abridged.")
+    say(language, "It's in %s.", language and Requests.languageName(language))
+    say(not language, "The language isn't stated.")
+    say(copy.seeders, copy.seeders == 1 and "1 person shares it." or "%d people share it.", copy.seeders)
+    say(copy.vipOnly, "The source only gives it to paid accounts.")
+    return table.concat(facts, " · "), table.concat(sentences, " ")
+end
+
+--- Whether an error means someone else, or BookOrbit itself, moved the request on.
+function Requests.moved(err)
+    return err.kind == "not_found" or err.code == "BOOK_REQUEST_NOT_PENDING" or err.code == "BOOK_REQUEST_STALE_TRANSITION"
+        or err.kind == "invalid_request" and not err.code
 end
 
 ---------------------------------------------------------------------------

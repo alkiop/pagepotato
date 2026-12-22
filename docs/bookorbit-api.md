@@ -209,7 +209,7 @@ Conflicts use calendar dates; a same-day tie keeps the server's value.
 
 ### 3.8 Requests
 
-All Key auth. Controller `book-requests` requires permission `book_request_access`. **Out of scope by policy:** everything under `/admin/book-requests` and `/book-request-fulfilment` (release search, indexers, grabbing). Margin only files requests and shows their status; fulfilment is configured server-side.
+All Key auth. Controller `book-requests` requires permission `book_request_access`. Someone with more rights also uses `/admin/book-requests` or `/book-request-fulfilment`, below. The server's own set-up (sources, download clients, automatic rules: everything under `manage_app_settings`) is out of scope by policy.
 
 **Search (step 1: find a book to request):**
 
@@ -231,7 +231,7 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
   "preferredFormats": ["epub"], "note": "≤2000?" }
 ```
 
-→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId` or `selfServe` (they need extra permissions). Unknown fields are refused, and `seriesIndex` must be a whole number. `language` is a strict filter on what BookOrbit may fetch: send the reader's choice, never just the edition's.
+→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId`. `selfServe: true` only with `book_request_self_fulfill`: approved at once, needs a library (`SUBMIT_DESTINATION_REQUIRED`), at most ten unfinished (`403 SUBMIT_SELF_SERVE_LIMIT`), and cancelled after six hours without a copy chosen. Unknown fields are refused, and `seriesIndex` must be a whole number. `language` is a strict filter on what BookOrbit may fetch: send the reader's choice, never just the edition's.
 
 **List and status (the Requests screen):**
 
@@ -250,7 +250,7 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 | BookOrbit `status` | Potato |
 | --- | --- |
 | `pending` | Waiting |
-| `approved` | Approved |
+| `approved` | Approved, or Choose a copy for those who may |
 | `searching`, `grabbed`, `downloading`, `importing` | On its way |
 | `needs_review` | Being checked |
 | `available` | Ready; downloads by itself via `matchedBookId`, or says the account can't open it |
@@ -259,6 +259,44 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 | `cancelled` | not listed |
 
 `statusReason` is written for the administrator and is never shown.
+
+**Rights.** `GET /auth/me` returns the key's effective `permissions` and `isSuperuser`; Potato reads it at sign-in and at every sync (`Requests:setRights`). `manage_book_requests` approves and handles anyone's request through `/admin/book-requests`. `book_request_self_fulfill` handles one's own through `/book-request-fulfilment`, which has the same routes except the queue, approve and reject. A key has a permission only when it was ticked for the key *and* its owner has it. The wrong base answers `403 Missing permission: …`.
+
+| Route, under either base | Answer |
+| --- | --- |
+| `GET ?view=needs_action&selfServe=false&sortBy=createdAt&sortDir=asc` (approvers) | `{items, total}`: pending, approved, needs review and failed requests |
+| `POST /:id/approve` `{targetLibraryId}` (approvers) | The request. No library anywhere: `400 BOOK_REQUEST_DESTINATION_REQUIRED`. Not pending any more: `400 BOOK_REQUEST_NOT_PENDING` |
+| `POST /:id/reject` `{decisionNote}` (approvers) | The request |
+| `GET /:id/releases?refresh=true` | Searches the sources, up to a minute. Below |
+| `POST /:id/releases/search` `{title, isbn: null}` | The same for another title. `isbn: null` matters: otherwise the request's ISBN still leads. The plain `GET` repeats this list for three minutes, so Potato always sends `refresh=true` |
+| `POST /:id/grab` `{indexerId, releaseGuid}` | The request, `grabbed`. Refused: `GRAB_RELEASE_REFUSED`, `GRAB_SOURCE_REFUSED`, `GRAB_SOURCE_UNAVAILABLE`, `GRAB_VIP_REQUIRED`, `GRAB_CLIENT_REFUSED`, `GRAB_CLIENT_UNAVAILABLE`; the request stays as it was. In a state that can't take one: a `400` without a code |
+| `GET /:id/attempts` | What was tried, newest first: `indexerId, indexerName, releaseTitle, status, errorMessage`. No release id, so Potato matches by source and title |
+| `GET /:id/review` | `{bookDockFileId, canFile, heldOnRequest, verification: {score, threshold, passed, reason, rows: [{field, requested, imported, verdict}]}, files, edition}`. `bookDockFileId` is null when the file is gone. `passed` can be true: a file is also held when its name is already taken in the library |
+| `POST /:id/force-file` | The request, `available`. If the file still can't be placed: a `400` without a code, and the request stays in review |
+| `POST /:id/discard-import` | The request, `failed`; another copy can be chosen |
+
+`GET /libraries` lists the ones the account can open (`id, name, readOnly`); `GET /book-requests/default-destinations` → `{ebook: {libraryId, libraryName, folderId}, audiobook: …}`, ids null without a default.
+
+**A found release** (`ReleaseCandidateItem`), checked again on 2026-12-22 in the 3.13.0 source and on a throwaway server with a made-up source. All fields are always present; "null" is what they hold when the source is silent.
+
+| Field | Holds | Null, empty or odd |
+| --- | --- | --- |
+| `indexerId`, `indexerName` | The source, by the name its administrator gave it (1 to 100 characters) | never null |
+| `format` | One format, lower case: the first of `formats` | null when neither the source nor the title names one |
+| `formats` | **Every** format the release claims, the request's preferred ones first. What the source states wins; otherwise words in the title (`[ENG / MOBI EPUB AZW3]` gave all three) | `[]` when unknown. Several formats usually mean one book in several files |
+| `sizeBytes` | The whole release, extras and other formats included | null when not stated, and `0` from some sources: treat both as not stated |
+| `language` | As the source wrote it: `en`, `ENG`, `English`; else read from the title | null is common. A language that differs from the request's never gets this far |
+| `fileCount` | Book files if the source lists them, else all files | null is common. The exact number is only known from `POST /:id/releases/inspect` (`units`: the separate books inside) |
+| `seeders`, `leechers`, `grabs` | People sharing, fetching, and finished downloads | null when not stated, which is not zero. Zero sharing is filtered out |
+| `score`, `reasons[{code, points, detail?}]` | 0 to 100, best first in the list. `detail` is missing, not null, when there is none | |
+| `tier`, `tierName`, `profileMismatch` | The server's quality tier | null without tiers |
+| `vipOnly`, `freeleech`, `alreadyGrabbed`, `dramatized` | Flags; `alreadyGrabbed` is about the server's account at the source, not about this request | false when not stated |
+| `abridged` | true, false | null when not stated |
+| `narrators`, `series`, `audio`, `publishedAt`, `infoUrl`, `hasCover`, `guid`, `title` | Details | empty or null, except `guid` and `title` |
+
+There is no field for the edition: it can only be read in the release's own title. How a release arrives (`delivery`: torrent, usenet or file) belongs to the source, in the answer's `indexers[]`, next to `ok`, `failure`, `count` and `filtered`. The web page's row shows: score; title; delivery, source; "Best match" and the flags; all formats, language, file count, size, people sharing, downloads, date. What every row has in common it says once above the list.
+
+`score` rises with the format the request prefers (12 points instead of 6), and Potato's requests prefer EPUB, so an EPUB now stands 6 points above an equal PDF.
 
 **Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[CHECKED: there is no `updatedSince` filter in `ListBookRequestsDto`; Margin polls page 1 sorted by `createdAt desc` and compares `status`/`updatedAt` with the last poll (`requests.lua`).]**
 

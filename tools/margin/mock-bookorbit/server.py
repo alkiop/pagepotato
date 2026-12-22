@@ -16,6 +16,9 @@ Test controls (not part of BookOrbit):
     POST /__mock/reset
     POST /__mock/requests/<id>   {"status": "available", "matchedBookId": 2}
     POST /__mock/failing         {"providers": ["google"]}   sources that fail in every search
+    POST /__mock/permissions     {"user": 3, "permissions": ["book_request_access"]}   changes that user's keys
+    POST /__mock/copies          {"delay": 5, "releases": [], "sources": 0, "silent": false}   what release searches answer
+    POST /__mock/libraries       {"names": ["Books"], "default": null}   where requested books can go
     POST /__mock/annotations/<hash>  {"add": [...]}   queued for the next exchange
     GET  /__mock/covers/<name>   a --demo cover, where search results and requests point coverUrl
     GET  /__mock/state           what the server received (progress, annotations,
@@ -39,8 +42,12 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 API_KEY = "bok_" + "a" * 49
 # key -> user id, can write, permissions. The default key, a read-only one, one without the permission, and another reader's.
 KEYS = {API_KEY: (1, True, ["book_request_access"]), "bok_" + "r" * 49: (1, False, ["book_request_access"]),
-        "bok_" + "n" * 49: (1, True, []), "bok_" + "b" * 49: (2, True, ["book_request_access"])}
-USERS = {1: ("ann", "Ann Reader"), 2: ("bob", "Bob Reader")}
+        "bok_" + "n" * 49: (1, True, []), "bok_" + "b" * 49: (2, True, ["book_request_access"]),
+        # Someone who approves, someone who chooses copies for their own requests, and an owner who may do both.
+        "bok_" + "p" * 49: (3, True, ["book_request_access", "manage_book_requests"]),
+        "bok_" + "s" * 49: (4, True, ["book_request_access", "book_request_self_fulfill"]),
+        "bok_" + "w" * 49: (1, True, ["book_request_access", "manage_book_requests", "book_request_self_fulfill"])}
+USERS = {1: ("ann", "Ann Reader"), 2: ("bob", "Bob Reader"), 3: ("cam", "Cam Keeper"), 4: ("dee", "Dee Chooser")}
 KO_USER = "reader"
 KO_KEY = hashlib.md5(b"correct horse").hexdigest()
 DOWNLOAD_VARIANT_ETAG = '"v1"'
@@ -53,7 +60,7 @@ TO_DEVICE = {"read": "complete", "skimmed": "complete", "on_hold": "abandoned", 
 ACTIVE_REQUESTS = ("pending", "approved", "searching", "grabbed", "downloading", "importing", "needs_review")
 REQUEST_FIELDS = {"mediaKind", "title", "subtitle", "authors", "seriesName", "seriesIndex", "isbn10", "isbn13", "publishedYear",
                   "language", "coverUrl", "providerKey", "providerId", "metadataSources", "note", "preferredFormats",
-                  "targetLibraryId", "targetFolderId", "targetBookId"}  # userId and selfServe need permissions Potato never has
+                  "targetLibraryId", "targetFolderId", "targetBookId", "selfServe"}  # userId is for approvers; Potato never sends it
 FILTERS = {"q", "readStatus", "format", "ids", "libraryId", "collectionId", "smartScopeId", "author", "series", "seriesId"}
 BOOK_PARAMS = FILTERS | {"page", "offset", "size", "sort", "order", "buckets"}
 DEMO = None  # the demo module, when running with --demo
@@ -160,6 +167,10 @@ class State:
         self.requests = {}
         self.hidden = set()  # (request id, user id)
         self.failing = []
+        self.permissions = {}  # user id -> what a test changed them to
+        self.libraries, self.default_library = ["Books", "Children"], 1
+        self.copies = {"delay": 0, "releases": None, "sources": 3, "silent": True}
+        self.found, self.attempts = {}, {}  # request id -> the last release list, and what was tried
         self.settings = {}
         self.next_request = 1
         if DEMO:
@@ -254,6 +265,41 @@ class State:
         self.requests[self.next_request] = item
         self.next_request += 1
         return item
+
+    def releases(self, title, author):
+        """What the made-up sources have for a book, scored the way BookOrbit scores. Best first."""
+        slug = fold(title).replace(" ", "-")
+
+        def one(guid, name, score, match, **fields):
+            size, seeders = fields.get("sizeBytes", 600000), fields.get("seeders")
+            formats = fields.pop("formats", ["epub"])
+            reasons = [{"code": "authorMatch" if match > 40 else "titleMatch", "points": match}]
+            reasons.append({"code": "knownFormat", "points": 6, "detail": formats[0]} if formats else {"code": "unknownFormat", "points": 2})
+            if size:
+                reasons.append({"code": "expectedSize", "points": 10} if size > 20000 else
+                               {"code": "suspiciousSize", "points": -25, "detail": "%d KB" % (size // 1000)})
+            if seeders:
+                reasons.append({"code": "seeders", "points": 5, "detail": str(seeders)})
+            if fields.get("fileCount", 1) > 12:
+                reasons.append({"code": "likelySeveralBooks", "points": -5, "detail": str(fields["fileCount"])})
+            return dict({"indexerId": 1, "indexerName": "Source one", "guid": slug + "~" + guid, "title": name, "infoUrl": None,
+                         "sizeBytes": size, "seeders": seeders, "leechers": None, "format": formats[0] if formats else None,
+                         "formats": formats, "language": "en", "narrators": [], "series": [], "abridged": None, "dramatized": False,
+                         "grabs": None, "hasCover": False, "fileCount": 1, "freeleech": False, "vipOnly": False,
+                         "alreadyGrabbed": False, "publishedAt": None, "audio": None, "score": score, "tier": None, "tierName": None,
+                         "profileMismatch": None, "reasons": reasons}, **fields)
+        three = {"indexerId": 3, "indexerName": "The third source, which has a rather long name of its own"}
+        return [
+            one("best", "%s - %s (epub)" % (title, author), 88, 61, seeders=40, grabs=210),
+            one("paid", "%s - %s, illustrated edition with a foreword and notes (epub, mobi)" % (title, author), 88, 61, seeders=8,
+                vipOnly=True, freeleech=True, formats=["epub", "mobi", "azw3", "pdf"], **three),
+            one("scan", "%s - %s scanned" % (title, author), 84, 61, seeders=12, formats=["pdf"], sizeBytes=38000000),
+            one("few", "%s by %s" % (title, author), 81, 61, seeders=3, **three),
+            one("quiet", "%s (%s)" % (title, author), 79, 61, language=None, sizeBytes=None),
+            one("other", "Another Book - %s (epub)" % author, 41, 18, seeders=9),
+            one("tiny", "%s - %s" % (title, author), 40, 61, formats=[], sizeBytes=4000, language=None, seeders=9),
+            one("pack", "%s collected works" % author, 39, 18, seeders=25, fileCount=31, sizeBytes=22000000),
+        ]
 
     def goals(self):
         """Goals data; --demo adds a year of made-up reading that ends in a six-day streak."""
@@ -598,6 +644,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.headers.get("Authorization") and self.headers.get("X-Api-Key"):
                 return False
             self.user, self.can_write, self.permissions = KEYS.get(key, (None, False, []))
+            self.permissions = [p for p in self.permissions if p in STATE.permissions.get(self.user, self.permissions)]
             return self.user
         return self.headers.get("x-auth-user") == KO_USER and self.headers.get("x-auth-key") == KO_KEY
 
@@ -647,6 +694,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "failing":
             STATE.failing = body["providers"]
             return self.send(200, {})
+        if path == "permissions":
+            STATE.permissions[body["user"]] = body["permissions"]
+            return self.send(200, {})
+        if path == "copies":
+            STATE.copies.update(body)
+            return self.send(200, {})
+        if path == "libraries":
+            STATE.libraries, STATE.default_library = body["names"], body["default"]
+            return self.send(200, {})
         m = re.fullmatch(r"annotations/([0-9a-f]{32})", path)
         if m:
             STATE.ko["inject"][m.group(1)] = body
@@ -668,7 +724,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403, "This API key is read-only", "API_KEY_READ_ONLY")
         if path.startswith("/book-requests") and "book_request_access" not in self.permissions:
             return self.error(403, "Missing permission: book_request_access")
+        for base, permission in (("/admin/book-requests", "manage_book_requests"), ("/book-request-fulfilment", "book_request_self_fulfill")):
+            if path.startswith(base):
+                if permission not in self.permissions:
+                    return self.error(403, "Missing permission: " + permission)
+                return self.handle_requests(base[1] == "a", path[len(base):], query, body)
         username, name = USERS[self.user]
+        if path == "/libraries":
+            return self.send(200, [{"id": i, "name": n, "readOnly": False, "bookCount": 0} for i, n in enumerate(STATE.libraries, 1)])
+        if path == "/book-requests/default-destinations":
+            library = STATE.default_library
+            return self.send(200, {"ebook": {"libraryId": library, "libraryName": library and STATE.libraries[library - 1], "folderId": None},
+                                   "audiobook": {"libraryId": None, "libraryName": None, "folderId": None}})
         if path == "/auth/me":
             return self.send(200, {"id": self.user, "username": username, "name": name, "isSuperuser": False,
                                    "permissions": self.permissions, "authenticationMethod": "api_key", "settings": STATE.settings})
@@ -725,10 +792,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, "title and mediaKind are required")
             if not isinstance(body.get("seriesIndex", 0), int):
                 return self.error(400, "seriesIndex must be an integer number")
+            library = body.get("targetLibraryId") or STATE.default_library
+            if body.get("selfServe"):
+                if "book_request_self_fulfill" not in self.permissions:
+                    return self.error(403, "You cannot fulfil your own book requests", "SUBMIT_SELF_FULFIL_FORBIDDEN")
+                if not library:
+                    return self.error(400, "Pick a destination library", "SUBMIT_DESTINATION_REQUIRED")
+                if sum(r["selfServe"] and r["userId"] == self.user and r["status"] in ACTIVE_REQUESTS for r in STATE.requests.values()) >= 10:
+                    return self.error(403, "Finish or cancel some downloads first", "SUBMIT_SELF_SERVE_LIMIT")
             existing = self.active_request(body)
             if existing and existing not in self.my_requests():
                 existing["subscribers"].append({"userId": self.user, "username": username, "name": name})
             item = existing or STATE.add_request(body, user=self.user)
+            if body.get("selfServe") and not existing:
+                item.update(selfServe=True, status="approved", targetLibraryId=library, targetLibraryName=STATE.libraries[library - 1])
             return self.send(201, {"request": self.request_json(item), "subscribed": bool(existing)})
         if path == "/book-requests":
             only(query, {"page", "limit", "status", "mediaKind", "sortBy", "sortDir", "includeDismissed", "q"})
@@ -764,6 +841,91 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.hidden.add((item["id"], self.user))
             return self.send(200, self.request_json(item))
         return self.error(404, "Not Found")
+
+    def handle_requests(self, approver, path, query, body):
+        """/admin/book-requests for approvers; /book-request-fulfilment, with fewer routes, for one's own requests."""
+        if path == "" and approver:
+            only(query, {"page", "limit", "status", "mediaKind", "sortBy", "sortDir", "includeDismissed", "q", "view", "selfServe"})
+            choice(query, "view", ("needs_action", "in_progress", "finished", "closed", "hidden"))
+            items = [r for r in STATE.requests.values() if not self.hides(r)
+                     and (query.get("view") != "needs_action" or r["status"] in ("pending", "approved", "needs_review", "failed"))
+                     and query.get("selfServe") in (None, str(r["selfServe"]).lower())]
+            items.sort(key=lambda r: (r["createdAt"], r["id"]), reverse=query.get("sortDir", "desc") == "desc")
+            return self.send(200, {"items": [self.request_json(r) for r in items[:number(query, "limit", 20, 1, 100)]], "total": len(items)})
+        m = re.fullmatch(r"/(\d+)/([a-z/-]+)", path)
+        item = m and STATE.requests.get(int(m.group(1)))
+        if not item:
+            return self.error(404, "Book request not found")
+        if not approver and (item["fulfillerUserId"] or item["userId"]) != self.user:
+            return self.error(403, "You cannot fulfil this book request")
+        action, status, title = m.group(2), item["status"], item["title"]
+        if action in ("approve", "reject") and approver:
+            only(body, {"decisionNote", "targetLibraryId", "targetFolderId"} if action == "approve" else {"decisionNote"})
+            if status != "pending":
+                return self.error(400, "Only a pending request can be %sd; this one is %s" % (action, status), "BOOK_REQUEST_NOT_PENDING")
+            library = body.get("targetLibraryId") or item["targetLibraryId"] or STATE.default_library
+            if action == "approve":
+                if not library:
+                    return self.error(400, "Pick a destination library before approving this request", "BOOK_REQUEST_DESTINATION_REQUIRED")
+                if library > len(STATE.libraries):
+                    return self.error(403, "No access to this library")
+                item.update(targetLibraryId=library, targetLibraryName=STATE.libraries[library - 1])
+            username, name = USERS[self.user]
+            item.update(status="approved" if action == "approve" else "rejected", decisionNote=body.get("decisionNote"),
+                        decidedAt=iso(time.time()), decidedByUserId=self.user, decidedByUsername=username, decidedByName=name)
+        elif action in ("releases", "releases/search"):
+            if status in ("rejected", "cancelled"):
+                return self.error(400, "A request that is %s cannot be searched for" % status)
+            only(body, {"title", "authors", "isbn", "language", "preferredFormats"})
+            only(query, {"refresh"})
+            if self.command == "POST" or query.get("refresh") == "true" or item["id"] not in STATE.found:
+                time.sleep(STATE.copies["delay"])
+                made = STATE.copies["releases"]
+                if made is None:
+                    made = STATE.releases(body.get("title", title), (item["authors"] or ["Unknown"])[0])
+                STATE.found[item["id"]] = made if STATE.copies["sources"] else []
+            sources = [{"indexerId": i, "indexerName": "Source %d" % i, "ok": ok, "count": 0, "filtered": 0, "seedsBack": True,
+                        "delivery": "torrent", **({} if ok else {"failure": "timeout"})}
+                       for i in range(1, STATE.copies["sources"] + 1) for ok in [i != 2 or not STATE.copies["silent"]]]
+            return self.send(200, {"releases": STATE.found[item["id"]], "indexers": sources, "uncoveredIndexerCount": 0,
+                                   "enabledIndexerCount": len(sources), "configuredIndexerCount": len(sources), "profileActive": False,
+                                   "criteria": {"title": body.get("title", title), "authors": item["authors"], "language": item["language"]},
+                                   "searchedAt": iso(time.time()), "cached": False})
+        elif action == "attempts":
+            return self.send(200, STATE.attempts.get(item["id"], []))
+        elif action == "grab":
+            only(body, {"indexerId", "releaseGuid"})
+            if status not in ("approved", "searching", "failed"):
+                return self.error(400, "A request that is %s cannot be sent to a download client" % status)
+            release = next((r for r in STATE.found.get(item["id"], []) if r["guid"] == body["releaseGuid"]), None)
+            if not release:
+                return self.error(400, "That release is no longer in the search results.", "GRAB_RELEASE_REFUSED")
+            download = {"id": sum(map(len, STATE.attempts.values())) + 1, "requestId": item["id"], "status": "queued", "progressPercent": 0,
+                        "releaseTitle": release["title"], "indexerId": release["indexerId"], "indexerName": release["indexerName"],
+                        "automated": False, "errorMessage": None, "releaseUnits": None}
+            STATE.attempts.setdefault(item["id"], []).insert(0, download)
+            item["download"] = download
+            code = release["vipOnly"] and "GRAB_VIP_REQUIRED" or release["guid"].endswith("~pack") and "GRAB_RELEASE_REFUSED"
+            if code:
+                download.update(status="failed", errorMessage="/srv/path: refused")
+                return self.error(400, "%s: refused" % release["indexerName"], code)
+            item.update(status="grabbed")
+        elif status != "needs_review":
+            return self.error(400, "This request is not waiting for review")
+        elif action == "review":
+            rows = [{"field": "title", "requested": title, "imported": "Another Book", "verdict": "mismatch"},
+                    {"field": "authors", "requested": ", ".join(item["authors"]), "imported": ", ".join(item["authors"]), "verdict": "match"}]
+            return self.send(200, dict({"requestId": item["id"], "bookDockFileId": 1, "canFile": True, "heldOnRequest": False,
+                                        "verification": {"score": 30, "threshold": 70, "passed": False, "reason": "below_threshold", "rows": rows}},
+                                       **item.get("review", {})))
+        elif action == "force-file":
+            item.update(status="available", matchedBookId=1)
+        elif action == "discard-import":
+            item.update(status="failed", statusReason="The imported file was discarded during review")
+        else:
+            return self.error(404, "Not Found")
+        item["updatedAt"] = iso(time.time())
+        return self.send(200, self.request_json(item))
 
     def active_request(self, wanted):
         """The live request for the same work, by provider id or by title and author."""
