@@ -11,7 +11,7 @@ Every change to an upstream KOReader file (anything outside `frontend/apps/margi
 | `frontend/pluginloader.lua` | Plugins that `hooks.wantsPlugin()` turns down count as disabled | Only `statistics` runs; the others bring menus, gestures and network traffic | M3 |
 | `reader.lua` | No message when color rendering is switched on | First-run notice about KOReader's menus | M3 |
 | `datastorage.lua` | Android data directory is `/sdcard/potato`, not `/sdcard/koreader` | Never share settings with a stock KOReader on the same device | M4 |
-| `frontend/device/android/device.lua` | Launcher event 120 broadcasts `HomePressed` | Lets the shell react to the Home button (CLAUDE.md §7) | M4 |
+| `frontend/device/android/device.lua` | On resume, asks the launcher whether Home was pressed and broadcasts `HomePressed` | Lets the shell react to the Home button (CLAUDE.md §7) | M4 |
 | `make/android.mk` | `projectName` is `Potato` | App label, and the launcher's own `/sdcard/potato` path | M4 |
 | `.gitmodules` | Launcher submodule points at `alkiop/pagepotato-launcher` | Android-side changes, listed in `docs/system-access.md` §1 | M4 |
 

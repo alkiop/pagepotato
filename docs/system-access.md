@@ -18,14 +18,14 @@ The UI calls `frontend/apps/margin/system.lua`. On Android that goes through one
 | --- | --- | --- |
 | Wi-Fi | Plan A: `targetSdk 28` (`compileSdk` still 30) and the legacy `WifiManager` calls | Lists and forgets only networks Potato added. `connect()` returning true means Android accepted the network: a wrong password shows up only as "never connects". WEP and user-name (EAP) networks are refused with a message. There is no fallback to Android's Wi-Fi panel. |
 | Secrets | AES-256-GCM, key in the Android Keystore, ciphertext in app-private preferences (`margin_secrets`) | Uninstalling Potato deletes them. |
-| Home app | `HOME` + `DEFAULT` filter; `RoleManager` dialog, else Android's home settings page | Pressing Home while Potato runs broadcasts `HomePressed` in Lua. |
+| Home app | `HOME` + `DEFAULT` filter; `RoleManager` dialog, else Android's home settings page | Pressing Home while Potato runs broadcasts `HomePressed` in Lua: Android resumes the app right after, and `device.lua` asks then. KOReader's own event channel drops codes that koreader-base doesn't know. |
 | Permissions | all-files access, `WRITE_SETTINGS`, location, install: check and open the right system screen | After two refusals Android stops showing the location dialog, so Potato's own page in Android settings opens instead. |
 | Sleep timeout | Writes `SCREEN_OFF_TIMEOUT` directly | Unlike KOReader's `Timeout.kt`, it stays when the app is left. |
 | APK install | KOReader's `ApkUpdater` and FileProvider | Android always asks for confirmation. |
 
 **Living next to stock KOReader:** the application ID is `xyz.thakore.potato`, the FileProvider authority derives from it, and data lives in `/sdcard/potato`. The Kotlin/JNI namespace stays `org.koreader.launcher`, which is internal.
 
-**Changes to upstream launcher files:** `app/build.gradle` (application ID), `build.gradle` (`targetSdk`), `AndroidManifest.xml` (permissions, icon, HOME filter), `MainActivity.kt` (`systemCall`, Home key event, and the all-files check now looks at the Android version only, because KOReader's check also needed `targetSdk` 30), `LuaInterface.kt`, `EventReceiver.kt` (event 120), `ApkUpdater.kt` (install a given path), `assets/android.lua` (event 120), the splash icon.
+**Changes to upstream launcher files:** `app/build.gradle` (application ID), `build.gradle` (`targetSdk`), `AndroidManifest.xml` (permissions, icon, HOME filter), `MainActivity.kt` (`systemCall`, `onNewIntent` notes a Home press, and the all-files check now looks at the Android version only, because KOReader's check also needed `targetSdk` 30), `LuaInterface.kt`, `ApkUpdater.kt` (install a given path), the splash icon.
 
 ### Emulator results
 

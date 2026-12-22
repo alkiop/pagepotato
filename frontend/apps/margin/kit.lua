@@ -379,6 +379,7 @@ function kit.Screen:tickClock()
     end
     UIManager:scheduleIn(61 - tonumber(os.date("%S")), self.tick)
 end
+function kit.Screen:onHomePressed() require("apps/margin/app"):home(self) end
 function kit.Screen:onCloseWidget() if self.tick then UIManager:unschedule(self.tick) end end
 
 function kit.Screen:layout()
@@ -645,6 +646,7 @@ function Sheet:onTapClose(_, ges)
     if ges.pos:notIntersectWith(self.frame.dimen) then self:onClose() end
     return true
 end
+function Sheet:onHomePressed() return self:onClose() end
 function Sheet:onClose()
     UIManager:close(self)
     if self.on_close then self.on_close() end

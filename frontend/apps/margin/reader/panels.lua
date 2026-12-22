@@ -239,6 +239,7 @@ end
 
 local Page = kit.Screen:extend{}
 function Page:onBack() UIManager:close(self, "flashui"); return true end
+Page.onHomePressed = Page.onBack
 function Page:onResume() end -- the open book minds sleeping and waking
 function Page:onRequestSuspend() end
 

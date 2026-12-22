@@ -179,6 +179,9 @@ function Device:init()
                 if not android.prop.brokenLifecycle then
                     UIManager:broadcastEvent(Event:new("Resume"))
                 end
+                if require("apps/margin/system").takeHomePress() then
+                    UIManager:broadcastEvent(Event:new("HomePressed"))
+                end
                 if external.when_back_callback then
                     external.when_back_callback()
                     external.when_back_callback = nil
@@ -224,8 +227,6 @@ function Device:init()
                 UIManager:broadcastEvent(Event:new("Charging"))
             elseif ev.code == C.AEVENT_POWER_DISCONNECTED then
                 UIManager:broadcastEvent(Event:new("NotCharging"))
-            elseif ev.code == C.AEVENT_HOME_PRESSED then
-                UIManager:broadcastEvent(Event:new("HomePressed"))
             elseif ev.code == C.AEVENT_DOWNLOAD_COMPLETE then
                 android.ota.isRunning = false
                 if android.isResumed() then

@@ -107,6 +107,7 @@ else
         locationEnabled = function() return true end,
         openSettings = function() return true end,
         installApk = function() return nil, "Updates can only be installed on the device." end,
+        takeHomePress = function() return false end,
         version = function() return "v2026.07.2-margin.0" end,
         getTimeout = function() return timeout end,
         setTimeout = function(minutes) timeout = minutes; return true end,
@@ -191,6 +192,8 @@ function system.secretStore()
 end
 
 function system.isDefaultHome() return call("isHome") end
+--- True once after each press of Home; device.lua asks on Resume.
+function system.takeHomePress() return call("takeHomePress") end
 function system.requestHome() return call("requestHome") end
 
 --- kind: "storage", "write_settings", "location" or "install".

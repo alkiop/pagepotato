@@ -93,6 +93,12 @@ function App:back()
     self:refresh()
 end
 
+--- The Home button. Every window hears it, top first; sheets and the open book close themselves.
+function App:home(screen)
+    if screen ~= self.stack[#self.stack] or self.reading or not self:signedIn() or self:settingUp() then return end
+    if screen.tab ~= "home" then UIManager:nextTick(function() self:go("home") end) end
+end
+
 --- The header's search icon.
 function App:search() self:go("library", { search = true }) end
 

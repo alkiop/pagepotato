@@ -127,6 +127,7 @@ function Layer:onClose()
     return true
 end
 
+function Layer:onHomePressed() return self:onClose() end
 function Layer:onPressMenu() return self:onClose() end
 function Layer:onTurnForward() self:onClose(); self.ui:handleEvent(Event:new("GotoViewRel", 1)); return true end
 function Layer:onTurnBack() self:onClose(); self.ui:handleEvent(Event:new("GotoViewRel", -1)); return true end
