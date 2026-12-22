@@ -10,7 +10,7 @@ function Home:heading()
     local hour = tonumber(os.date("%H"))
     local greeting = hour < 5 and "Good night" or hour < 12 and "Good morning" or hour < 18 and "Good afternoon" or "Good evening"
     local name = app.service.store:ns("account").name
-    return name and greeting .. ", " .. name or greeting
+    return name and greeting .. ", " .. name:match("^%S+") or greeting
 end
 
 function Home:subtitle()
