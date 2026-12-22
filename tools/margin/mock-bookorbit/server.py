@@ -241,6 +241,17 @@ class State:
         return item
 
     # ---- catalogue ----
+    def genres(self):
+        names = list(dict.fromkeys(g for b in self.books.values() for g in b["genres"]))
+        out = []
+        for i, name in enumerate(names, 1):
+            books = self.ordered([b for b in self.books.values() if name in b["genres"]], "recently_added", None)
+            states = [bucket(b["status"]) for b in books]
+            out.append({"id": i, "name": name, "bookCount": len(books), "readCount": states.count("finished"),
+                        "readingCount": states.count("reading"), "libraryCount": 1, "lastAddedAt": iso(books[0]["added"]),
+                        "coverBookIds": [b["id"] for b in books if b["cover"]][:3]})
+        return out
+
     def book_by_hash(self, h):
         return next((b for b in self.books.values() if b["hash"] == h), None)
 
@@ -450,7 +461,7 @@ class State:
                "devicePath": folder + re.sub(r'[\\/:*?"<>|]', "_", b["title"])[:200] + ".epub",
                "sourceMediaOverlayAvailable": False, "narrationPlaybackAvailable": False}
         if not manifest:
-            out.update(role="content", sourceSizeBytes=len(b["data"]), durationSeconds=None)
+            out.update(role="primary", sourceSizeBytes=len(b["data"]), durationSeconds=None)
         return out
 
     def book_json(self, b):
@@ -598,6 +609,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/auth/me":
             return self.send(200, {"id": 1, "username": "ann", "name": "Ann Reader", "isSuperuser": False,
                                    "permissions": ["book_request_access"], "authenticationMethod": "api_key"})
+        if path == "/genres":
+            only(query, {"q", "page", "size", "sort", "order", "libraryId"})
+            choice(query, "sort", ("name", "bookCount", "readProgress", "libraryCount", "lastAddedAt"))
+            genres = STATE.genres()
+            page, size = number(query, "page", 0, 0), number(query, "size", 50, 1, 200)
+            key = (lambda g: g["bookCount"]) if query.get("sort") == "bookCount" else (lambda g: fold(g["name"]))
+            genres.sort(key=lambda g: fold(g["name"]))
+            genres.sort(key=key, reverse=query.get("order") == "desc")
+            return self.send(200, {"items": genres[page * size:(page + 1) * size], "total": len(genres), "page": page, "size": size,
+                                   "totals": {"genre": len(genres), "tag": 0}})
+        m = re.fullmatch(r"/genres/(\d+)/books/query", path)
+        if m:
+            name = next((g["name"] for g in STATE.genres() if g["id"] == int(m.group(1))), None)
+            if not name:
+                return self.error(404, "Genre not found")
+            pagination = body.get("pagination", {})
+            page, size = number(pagination, "page", 0, 0), number(pagination, "size", 50, 1, 200)
+            books = STATE.ordered([b for b in STATE.books.values() if name in b["genres"]], "recently_added", None)
+            items = [{"id": b["id"], "title": b["title"], "authors": b["authors"], "genres": b["genres"], "hasCover": bool(b["cover"])}
+                     for b in books[page * size:(page + 1) * size]]
+            return self.send(200, {"items": items, "total": len(books), "page": page, "size": size})
         if path == "/metadata-fetch/providers":
             return self.send(200, [{"key": "openlibrary", "label": "Open Library"}])
         if path == "/metadata-fetch/stream":
@@ -639,7 +671,6 @@ class Handler(BaseHTTPRequestHandler):
                 item.update(status="cancelled", updatedAt=iso(time.time()))
             elif m.group(2) == "/dismiss":
                 item["dismissed"] = True
-                return self.send(204)
             return self.send(200, self.request_json(item))
         return self.error(404, "Not Found")
 
@@ -681,7 +712,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/users/auth":
             return self.send(200, {"authorized": "OK", "username": KO_USER})
         if path == "/plugin/version":
-            return self.send(200, {"pluginVersion": "2.6.3", "serverVersion": "3.13.0", "capabilities": CAPABILITIES})
+            return self.send(200, {"pluginVersion": "unknown", "serverVersion": "v3.13.0", "capabilities": CAPABILITIES})
         if path.startswith("/plugin/catalog/") and not path.startswith("/plugin/catalog/files/"):
             return self.catalog(path[15:], query, body)
         m = re.fullmatch(r"/plugin/catalog/files/(\d+)/download", path)
@@ -691,7 +722,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/syncs/progress"):
             return self.kosync(path, body)
         if path == "/plugin/match-check":
-            matches = [{"hash": h, "bookId": b["id"], "bookFileId": b["fileId"], "positionCompatible": True}
+            matches = [{"hash": h, "bookId": b["id"], "bookFileId": b["fileId"]}
                        for h in body.get("hashes", []) for b in [STATE.book_by_hash(h)] if b]
             return self.send(200, {"matches": matches, "libraryVersion": "lib1"})
         if path == "/plugin/progress":

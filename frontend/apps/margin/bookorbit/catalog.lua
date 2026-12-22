@@ -31,7 +31,8 @@ function Catalog:root()
     return self:get("/root")
 end
 
---- Home data: continueReading, discover (recently added), counts, sections.
+--- Home and Goals data in one answer: displayName, totalBooks, browseCounts, continueReading,
+-- discover (a random dozen), readingGoal, readingStreak, readingYear, finishedThisYear, achievements.
 function Catalog:dashboard()
     return self:get("/dashboard")
 end
@@ -88,6 +89,39 @@ function Catalog:setRating(book_id, rating)
     end
     return self.ctx.http:call("PUT", BASE .. "/books/" .. tostring(book_id) .. "/rating",
         { auth = "ko", body = { rating = rating == nil and self.ctx.json.null or rating } })
+end
+
+--- Every genre with books in it, most books first: { { id, name, bookCount }, ... }.
+-- The sync login cannot ask for genres, so this and genreBooks use the API key.
+function Catalog:genres()
+    return self:genrePages("GET", "/genres", function(page)
+        return { query = { page = page, size = 200, sort = "bookCount", order = "desc" } }
+    end)
+end
+
+--- The ids of a genre's books, newest first.
+function Catalog:genreBooks(genre_id)
+    local items, err = self:genrePages("POST", "/genres/" .. tostring(genre_id) .. "/books/query", function(page)
+        return { body = { sort = { { field = "addedAt", dir = "desc" } }, pagination = { page = page, size = 200 } } }
+    end)
+    if not items then return nil, err end
+    local ids = {}
+    for i, book in ipairs(items) do ids[i] = book.id end
+    return ids
+end
+
+-- These two count pages from 0, unlike the rest of the catalogue.
+function Catalog:genrePages(method, path, opts)
+    local items, page = {}, 0
+    repeat
+        local request = opts(page)
+        request.auth = "key"
+        local body, err = self.ctx.http:call(method, path, request)
+        if not body then return nil, err end
+        for _, item in ipairs(body.items or {}) do table.insert(items, item) end
+        page = page + 1
+    until #(body.items or {}) == 0 or #items >= (tonumber(body.total) or 0)
+    return items
 end
 
 --- One manifest page. params: cursor, size, variant plus the /books filters.

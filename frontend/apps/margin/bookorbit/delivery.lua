@@ -101,18 +101,21 @@ end
 -- Choosing what and where
 ---------------------------------------------------------------------------
 
---- Picks the readable file of a catalogue book detail.
+--- Picks the readable file of a catalogue book detail. The server marks one
+-- file `primary` and the book's other formats `content`.
 function Delivery.pickFile(detail)
     local files = {}
     for _, file in ipairs(detail and detail.files or {}) do
-        if (file.role == nil or file.role == "content") and file.durationSeconds == nil then
+        if (file.role == "primary" or file.role == "content") and file.durationSeconds == nil then
             table.insert(files, file)
         end
     end
     for _, format in ipairs(Delivery.FORMAT_PREFERENCE) do
+        local match
         for _, file in ipairs(files) do
-            if tostring(file.format):lower() == format then return file end
+            if tostring(file.format):lower() == format and (not match or file.role == "primary") then match = file end
         end
+        if match then return match end
     end
     return nil
 end
