@@ -31,7 +31,8 @@ function Auth:health()
 end
 
 --- Validates the API key. Returns { id, username, name, permissions,
--- missing_permissions, authentication_method } or nil, Error.
+-- missing_permissions, authentication_method, rights } or nil, Error.
+-- rights: approve (other people's requests), choose (a copy for one's own).
 function Auth:validateKey()
     local body, err = self.ctx.http:call("GET", "/auth/me", { auth = "key" })
     if not body then return nil, err end
@@ -47,6 +48,7 @@ function Auth:validateKey()
             if not have[permission] then table.insert(missing, permission) end
         end
     end
+    local may_ask = #missing == 0
     return {
         id = body.id,
         username = body.username,
@@ -54,6 +56,10 @@ function Auth:validateKey()
         permissions = body.permissions or {},
         missing_permissions = missing,
         authentication_method = body.authenticationMethod,
+        rights = {
+            approve = may_ask and (body.isSuperuser or have.manage_book_requests) or false,
+            choose = may_ask and (body.isSuperuser or have.book_request_self_fulfill) or false,
+        },
     }
 end
 

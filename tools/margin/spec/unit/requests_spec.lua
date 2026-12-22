@@ -296,6 +296,24 @@ describe("Margin BookOrbit requests", function()
         assert.are.equal("missing", svc.requests:known()["3"].handled)
     end)
 
+    it("knows what the account may do besides asking", function()
+        local user = { id = 7, name = "Ann", permissions = {} }
+        fake:on("GET", "/api/v1/auth/me", function() return { status = 200, body = user } end)
+        local function rights(permissions, superuser)
+            user.permissions, user.isSuperuser = permissions, superuser
+            return assert(svc.auth:validateKey()).rights
+        end
+        assert.are.same({ approve = false, choose = false }, rights({ "book_request_access" }))
+        assert.are.same({ approve = true, choose = false }, rights({ "book_request_access", "manage_book_requests" }))
+        assert.are.same({ approve = false, choose = true }, rights({ "book_request_access", "book_request_self_fulfill" }))
+        assert.are.same({ approve = false, choose = false }, rights({ "manage_book_requests" }))
+        assert.are.same({ approve = true, choose = true }, rights({}, true))
+
+        assert.are.same({}, svc.requests:rights())
+        svc.requests:setRights(svc.auth:validateKey())
+        assert.are.same({ approve = true, choose = true, me = 7 }, svc.requests:rights())
+    end)
+
     it("never calls admin, fulfilment, release or indexer routes", function()
         items = { { id = 1, status = "available", matchedBookId = 1 } }
         svc.ctx.delivery.downloadBook = function() return { path = "/x" } end

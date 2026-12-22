@@ -510,6 +510,19 @@ function Requests:dismiss(id)
 end
 
 ---------------------------------------------------------------------------
+-- What this account may do besides asking
+---------------------------------------------------------------------------
+
+--- { approve, choose, me = the user's id }, as BookOrbit last said. Empty until it has.
+function Requests:rights() return self.ctx.store:ns("requests").rights or {} end
+
+--- user: what Auth:validateKey returned.
+function Requests:setRights(user)
+    self.ctx.store:ns("requests").rights = { approve = user.rights.approve, choose = user.rights.choose, me = user.id }
+    self.ctx.store:markDirty()
+end
+
+---------------------------------------------------------------------------
 -- Change detection for the sync triggers
 ---------------------------------------------------------------------------
 

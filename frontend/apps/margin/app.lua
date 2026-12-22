@@ -233,9 +233,8 @@ function App:sync(trigger)
             local _
             _, err = self.books:refresh()
             self:deliverWaiting()
-            if not self.service.store:ns("account").name then
-                local user = self.service.auth:validateKey()
-                if user then require("apps/margin/account").remember(self.service, user.name) end
+            if report.user and not self.service.store:ns("account").name then
+                require("apps/margin/account").remember(self.service, report.user.name)
             end
         end
         self.syncing, self.sync_error = false, err

@@ -116,7 +116,10 @@ function Account.signIn(service, fields)
     if not (config:hasKey() and config:hasKoreaderLogin()) then
         return undo(fail("api_key", "Your sign-in couldn't be saved on this device. Restart it, then try again."))
     end
-    return { name = check.key.name, changed = Account.remember(service, check.key.name) }
+    local changed = Account.remember(service, check.key.name)
+    service.requests:setRights(check.key)
+    service.store:save()
+    return { name = check.key.name, changed = changed }
 end
 
 --- Notes who is signed in. When that is someone else than before, drops what the

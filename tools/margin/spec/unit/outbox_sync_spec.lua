@@ -183,13 +183,26 @@ describe("Margin BookOrbit sync", function()
             local name = req.path:match("/plugin/([%w%-]+)") or req.path:match("/api/v1/([%w%-]+)")
             if order[#order] ~= name then table.insert(order, name) end
         end
-        assert.are.same({ "version", "match-check", "page-stats", "annotations", "book-states", "progress", "catalog", "book-requests", "user-preferences", "sweeps" }, order)
+        assert.are.same({ "version", "match-check", "page-stats", "annotations", "book-states", "progress", "catalog", "auth", "book-requests", "user-preferences", "sweeps" }, order)
         assert.are.equal(1, fake:last("POST", "/api/v1/koreader/plugin/sweeps").body.booksMatched)
         assert.are.equal(11, fake:last("POST", "/api/v1/koreader/plugin/page%-stats").body.books[1].bookFileId)
         -- The same positions are not pushed twice.
         local pushes = fake:count("POST", "/api/v1/koreader/plugin/progress")
         assert(svc.sync:sweep())
         assert.are.equal(pushes, fake:count("POST", "/api/v1/koreader/plugin/progress"))
+    end)
+
+    it("reads what the account may do again at every sweep, and keeps it when that fails", function()
+        local answer = { status = 200, body = { id = 1, name = "Ann", permissions = { "book_request_access", "manage_book_requests" } } }
+        fake:on("GET", "/api/v1/auth/me", function() return answer end)
+        assert(svc.sync:sweep())
+        assert.is_true(svc.requests:rights().approve)
+        answer = { status = 502, body = {} }
+        assert(svc.sync:sweep())
+        assert.is_true(svc.requests:rights().approve)
+        answer = { status = 200, body = { id = 1, name = "Ann", permissions = { "book_request_access" } } }
+        assert(svc.sync:sweep())
+        assert.is_false(svc.requests:rights().approve)
     end)
 
     it("keeps a book marked for the next sweep when its page stats fail", function()
