@@ -127,6 +127,7 @@ function Updater:check()
         url = asset.browser_download_url, size = tonumber(asset.size),
         sha256 = type(asset.digest) == "string" and asset.digest:match("^sha256:(%x+)$") or nil,
     } or nil
+    state.newest = not state.found and self.version or nil -- only an answer from GitHub says so
     self.store:save()
     return state.found or false
 end

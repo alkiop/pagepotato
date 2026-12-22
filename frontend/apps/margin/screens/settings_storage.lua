@@ -22,6 +22,14 @@ local function downloads()
     return list, total, finished
 end
 
+local function booksLine(list, total)
+    if #list == 0 then return "No books" end
+    return #list .. (#list == 1 and " book, " or " books, ") .. util.getFriendlySize(total)
+end
+
+--- "12 books, 48 MB", for the settings list.
+function Storage.used() return booksLine(downloads()) end
+
 function Storage:remove(entries, question)
     kit.ask(question .. " You can download again from your library.", {
         { "Cancel" }, { "Remove", function()
@@ -41,7 +49,7 @@ function Storage:build(width, height)
     local content = kit.col{
         kit.item(width, "Free space", disk.available
             and util.getFriendlySize(disk.available) .. " of " .. util.getFriendlySize(disk.total) or "Unknown"),
-        kit.item(width, "Books on this device", #list > 0 and #list .. (#list == 1 and " book, " or " books, ") .. util.getFriendlySize(total) or "None"),
+        kit.item(width, "Books on this device", booksLine(list, total)),
     }
     if #finished > 0 then
         table.insert(content, kit.item(width, "Remove finished books", tostring(#finished), function()
@@ -51,7 +59,8 @@ function Storage:build(width, height)
     end
     if #list == 0 then return content end
     table.insert(content, kit.v("l"))
-    table.insert(content, kit.text("Downloaded", "strong"))
+    table.insert(content, kit.spread(width, kit.text("Downloaded", "strong"),
+        kit.text("Tap a book to remove it", "small", { color = theme.secondary })))
     table.insert(content, kit.v("s"))
     return kit.col{ content, kit.list(self, width, height - content:getSize().h, list, function(entry)
         return kit.item(width, kit.text(entry.title, "book_m", { width = math.floor(width * 0.75) }),

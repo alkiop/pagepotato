@@ -260,7 +260,7 @@ function kit.card(width, build, color)
 end
 
 --- A label left, a value or widget right, hairline below. The settings row.
-function kit.item(width, label, value, on_tap)
+function kit.item(width, label, value, on_tap, min_height)
     if type(value) == "string" then
         value = kit.text(value, "body", { color = theme.secondary, width = math.floor(width * 0.55) })
     end
@@ -268,9 +268,15 @@ function kit.item(width, label, value, on_tap)
     if type(label) == "string" then
         label = kit.text(label, "body", { width = width - value:getSize().w - theme.gap.m })
     end
-    local height = math.max(theme.u(50), label:getSize().h + 2 * theme.gap.s)
+    local height = math.max(min_height or theme.u(50), label:getSize().h + 2 * theme.gap.s)
     local widget = kit.col{ kit.spread(width, label, value, height), kit.rule(width) }
     return on_tap and kit.tap(widget, on_tap) or widget
+end
+
+--- A row that opens a page: kit.item with a chevron at the end.
+function kit.link(width, label, value, on_tap, min_height)
+    local text = kit.text(value or "", "body", { color = theme.secondary, width = math.floor(width * 0.55) })
+    return kit.item(width, label, kit.row{ text, kit.h("s"), kit.icon("forward", theme.u(14)) }, on_tap, min_height)
 end
 
 --- A small gray line, after an icon when `mark` names one.
