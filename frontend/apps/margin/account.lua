@@ -60,14 +60,15 @@ local function explain(err, field, rejected)
     return fail(field, "BookOrbit had a problem. Try again in a few minutes.")
 end
 
---- fields: server, api_key, ko_username, ko_password. Returns { name, changed },
+--- fields: server, api_key, ko_username, ko_password (or ko_userkey, the stored
+-- md5, to keep the password). Returns { name, changed },
 -- or nil and { field, message }; the previous sign-in then stays as it was.
 function Account.signIn(service, fields)
     for _, need in ipairs{
         { "server", "Enter the address you open BookOrbit with." }, { "api_key", "Enter your API key." },
         { "ko_username", "Enter your sync username." }, { "ko_password", "Enter your sync password." },
     } do
-        if (fields[need[1]] or "") == "" then return fail(need[1], need[2]) end
+        if (fields[need[1]] or "") == "" and not (need[1] == "ko_password" and fields.ko_userkey) then return fail(need[1], need[2]) end
     end
     local key = fields.api_key:gsub("%s+", "")
     if not key:match("^bok_") then
@@ -100,7 +101,8 @@ function Account.signIn(service, fields)
         return undo(fail("server", "There is no BookOrbit at this address."))
     end
 
-    service:setCredentials({ api_key = key, ko_username = fields.ko_username, ko_password = fields.ko_password })
+    service:setCredentials({ api_key = key, ko_username = fields.ko_username, ko_password = fields.ko_password,
+        ko_userkey = fields.ko_userkey })
     local check = service.auth:validateAll()
     if check.key_error then return undo(explain(check.key_error, "api_key", "BookOrbit didn't accept this API key.")) end
     if check.koreader_error then

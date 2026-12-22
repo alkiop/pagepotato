@@ -20,6 +20,7 @@ local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 local theme = require("apps/margin/theme")
+local util = require("util")
 local Input = Device.input
 local Screen = Device.screen
 
@@ -104,10 +105,12 @@ function kit.tap(widget, on_tap, on_hold)
     return Tappable:new{ on_tap = on_tap, on_hold = on_hold, widget }
 end
 
---- A small mark in a full-size touch area.
-function kit.target(widget, on_tap, width)
+--- A small mark in a full-size touch area. align = "left" or "right" keeps the mark on that edge.
+function kit.target(widget, on_tap, width, align)
     local size = widget:getSize()
-    return kit.tap(CenterContainer:new{
+    local Container = align == "left" and LeftContainer
+        or align == "right" and require("ui/widget/container/rightcontainer") or CenterContainer
+    return kit.tap(Container:new{
         dimen = Geom:new{ w = width or math.max(size.w, theme.touch), h = math.max(size.h, theme.touch) },
         widget,
     }, on_tap)
@@ -139,6 +142,27 @@ function kit.item(width, label, value, on_tap)
     return on_tap and kit.tap(widget, on_tap) or widget
 end
 
+--- A small gray line, after an icon when `mark` names one.
+function kit.marked(mark, str, width)
+    local size = theme.u(13)
+    local text = kit.text(str, "small", { width = width - (mark and size + theme.gap.xs or 0), color = theme.secondary })
+    return mark and kit.row{ kit.icon(mark, size), kit.h("xs"), text } or text
+end
+
+--- A book-like row of a paged list: optional cover, title over a gray line, a value or widget right.
+-- opts: lead, title, subtitle, mark (a small icon before the subtitle), right.
+function kit.entry(width, height, opts, on_tap, on_hold)
+    local right = opts.right or kit.h(0)
+    if type(right) == "string" then right = kit.text(right, "small", { color = theme.secondary }) end
+    local lead = opts.lead and kit.row{ opts.lead, kit.h("m") } or kit.h(0)
+    local text_w = width - lead:getSize().w - right:getSize().w - theme.gap.m
+    local text = kit.col{ kit.text(opts.title, "book_m", { width = text_w }) }
+    table.insert(text, kit.marked(opts.mark, opts.subtitle or "", text_w))
+    return kit.tap(kit.col{
+        kit.spread(width, kit.row{ lead, text }, right, height - theme.hairline), kit.rule(width),
+    }, on_tap, on_hold)
+end
+
 function kit.progress(width, fraction)
     local height = theme.u(3)
     local done = math.floor(width * math.max(0, math.min(1, fraction or 0)))
@@ -157,7 +181,12 @@ function kit.cover(book, path, w, h)
         art = ImageWidget:new{ file = path, width = inner_w, height = inner_h, stretch_limit_percentage = 12 }
         if not pcall(art.getSize, art) then art = nil end
     end
-    if not art then
+    if not art and w < theme.u(60) then -- no room for words, and the row has them already
+        art = CenterContainer:new{
+            dimen = Geom:new{ w = inner_w, h = inner_h },
+            kit.text(util.splitToChars(book.title or "")[1] or "", "book_m", { color = theme.secondary }),
+        }
+    elseif not art then
         local pad = math.floor(w * 0.09)
         local style = w > theme.u(130) and "book_l" or "prose"
         art = FrameContainer:new{
@@ -182,7 +211,8 @@ end
 
 --- Full-screen base. Subclasses implement build(width, height) -> widget for
 -- the content area and call self:update() when their data changes.
--- `tab` puts the tab bar at the bottom; `title` with no tab adds a back bar.
+-- `tab` puts the tab bar at the bottom; `title` with no tab adds a back bar;
+-- neither gives the whole page to build().
 kit.Screen = InputContainer:extend{ covers_fullscreen = true }
 
 function kit.Screen:init()
@@ -202,7 +232,7 @@ function kit.Screen:layout()
     local head, foot = kit.v(0), kit.v(0)
     if self.tab then
         foot = kit.tabs(self.dimen.w, self.tab)
-    else
+    elseif self.title then
         head = kit.col{
             kit.row{
                 kit.tap(LeftContainer:new{ dimen = Geom:new{ w = theme.touch, h = theme.u(56) }, kit.icon("back") },
@@ -241,6 +271,8 @@ function kit.Screen:onSwipe(_, ges)
     elseif ges.direction == "east" then self:onPrevPage() end
     return true
 end
+function kit.Screen:onResume() require("apps/margin/app"):wake(self) end
+function kit.Screen:onRequestSuspend() require("apps/margin/app").asleep = true end
 function kit.Screen:onBack()
     require("apps/margin/app"):back()
     return true
@@ -281,6 +313,100 @@ function kit.pager(width, page, pages, turn)
     }
 end
 
+--- How long ago a time was: "Just now", "5 min ago", "Today at 14:05", "12 Dec".
+function kit.ago(at)
+    if not at then return "Never" end
+    local minutes = math.floor((os.time() - at) / 60)
+    if minutes < 1 then return "Just now" end
+    if minutes < 60 then return minutes .. " min ago" end
+    if os.date("%x", at) == os.date("%x") then
+        return "Today at " .. require("datetime").secondsToHour(at, G_reader_settings:isTrue("twelve_hour_clock"))
+    end
+    return (os.date("%d %b", at):gsub("^0", ""))
+end
+
+--- A settings row that is one of several choices; the current one has a check.
+function kit.choice(width, label, on, on_tap)
+    return kit.item(width, label, on and kit.icon("check") or kit.h(0), on_tap)
+end
+
+--- Gray explanatory text under or between settings rows.
+function kit.note(width, text)
+    return kit.col{ kit.v("m"), kit.para(text, "small", width, { color = theme.secondary }), kit.v("m") }
+end
+
+--- `top` and `bottom` content at the two ends of the given height.
+function kit.fill(height, top, bottom)
+    return kit.col{ top, kit.v(math.max(0, height - top:getSize().h - bottom:getSize().h)), bottom }
+end
+
+--- A paged column of equally tall rows for a kit.Screen, with the pager at its foot.
+-- row(item) -> widget. Keeps its place in screen.page and turns with keys and swipes.
+function kit.list(screen, width, height, items, row)
+    local content = kit.col{}
+    if #items == 0 then return content end
+    local room = height - theme.touch - theme.gap.m
+    local first = row(items[1])
+    local per_page = math.max(1, math.floor(room / first:getSize().h))
+    local pages = math.ceil(#items / per_page)
+    screen.page = math.max(1, math.min(screen.page or 1, pages))
+    screen.turn = function(_, step)
+        local page = math.max(1, math.min(screen.page + step, pages))
+        if page ~= screen.page then
+            screen.page = page
+            screen:update()
+        end
+    end
+    local start = (screen.page - 1) * per_page
+    for i = start + 1, math.min(#items, start + per_page) do
+        table.insert(content, i == 1 and first or row(items[i]))
+    end
+    if pages == 1 then return content end
+    return kit.fill(height - theme.gap.m, content, kit.pager(width, screen.page, pages, function(step) screen:turn(step) end))
+end
+
+--- "-", a bar, "+". value runs 0..max; on_change(value) is called with the new one.
+local Slider = InputContainer:extend{}
+
+function Slider:init()
+    local bar_w = self.width - 2 * theme.touch
+    local height = theme.u(3)
+    local knob = theme.u(16)
+    local at = math.floor((bar_w - knob) * self.value / self.max)
+    local function side(Container, label, step)
+        return kit.tap(Container:new{ dimen = Geom:new{ w = theme.touch, h = theme.touch }, kit.text(label, "title") },
+            function() self:set(self.value + step) end)
+    end
+    self.bar = CenterContainer:new{
+        dimen = Geom:new{ w = bar_w, h = theme.touch },
+        kit.row{
+            kit.rule(at, theme.black, height),
+            kit.rule(knob, theme.black, knob),
+            kit.rule(bar_w - knob - at, theme.border, height),
+        },
+    }
+    self[1] = kit.row{ side(LeftContainer, "\u{2212}", -1), self.bar, side(require("ui/widget/container/rightcontainer"), "+", 1) }
+    local size = self[1]:getSize()
+    self.dimen = Geom:new{ w = size.w, h = size.h }
+    local function range() return self.bar.dimen end
+    for _, ges in ipairs{ "tap", "swipe", "pan_release" } do
+        self.ges_events["Set_" .. ges] = { GestureRange:new{ ges = ges, range = range }, event = "SetFrom" }
+    end
+end
+function Slider:set(value)
+    value = math.max(0, math.min(self.max, value))
+    if value ~= self.value then self.on_change(value) end
+end
+function Slider:onSetFrom(_, ges)
+    local pos = ges.end_pos or ges.pos
+    self:set(math.floor((pos.x - self.bar.dimen.x) / self.bar.dimen.w * self.max + 0.5))
+    return true
+end
+
+function kit.slider(width, value, max, on_change)
+    return Slider:new{ width = width, value = value, max = max, on_change = on_change }
+end
+
 --- A sheet from the bottom edge. build(width) returns the content.
 local Sheet = InputContainer:extend{}
 
@@ -302,7 +428,9 @@ function Sheet:layout()
             kit.v("l"),
         },
     }
-    self[1] = BottomContainer:new{ dimen = self.dimen, self.frame }
+    self[1] = BottomContainer:new{
+        dimen = Geom:new{ w = width, h = self.dimen.h - (self.lift and self.lift() or 0) }, self.frame,
+    }
 end
 function Sheet:update()
     local before = self.frame.dimen
@@ -327,6 +455,68 @@ end
 function kit.sheet(build, on_close)
     local sheet = Sheet:new{ build = build, on_close = on_close }
     UIManager:show(sheet)
+    return sheet
+end
+
+--- One line of text entry above the keyboard. on_done gets the trimmed text, never an empty one.
+-- opts: hint, text, action (the button's word); for forms also label (above the
+-- field), note (below it), secret (masked, kept untrimmed), lines (default 1),
+-- on_leave(text) when closed without the button.
+function kit.prompt(opts, on_done)
+    local input
+    local masked = opts.secret
+    local sheet = Sheet:new{
+        is_always_active = true, -- the keyboard is the top window; taps beside it still reach us
+        lift = function() return input:getKeyboardDimen().h end,
+        on_close = function()
+            input:onCloseKeyboard()
+            if opts.on_leave then opts.on_leave(input:getText()) end
+        end,
+        build = function(width, sheet)
+            local function done()
+                local text = input:getText()
+                if not opts.secret then text = util.trim(text) end
+                if text == "" then return end
+                opts.on_leave = nil
+                sheet:onClose()
+                on_done(text)
+            end
+            local button = kit.button(opts.action, done)
+            local input_w = width - button:getSize().w - theme.gap.l
+            if input then -- "Show" was tapped
+                input.text_type = masked and "password" or nil
+                input:setText(input:getText(), true)
+            else
+                input = require("ui/widget/inputtext"):new{
+                    parent = sheet, text = opts.text or "", hint = opts.hint, width = input_w, face = kit.face("body"),
+                    bordersize = 0, padding = 0, margin = 0, enter_callback = done,
+                    text_type = masked and "password" or nil, show_password_toggle = false,
+                }
+                if opts.lines then
+                    input.height = opts.lines * input.height
+                    input:setText(opts.text or "", true)
+                end
+            end
+            local field = kit.row{
+                align = "bottom",
+                kit.col{ input, kit.v("xs"), kit.rule(input_w, theme.black, theme.u(1)) }, kit.h("l"), button,
+            }
+            if not opts.label then return field end
+            local toggle = opts.secret and kit.target(kit.text(masked and "Show" or "Hide", "body"), function()
+                masked = not masked
+                sheet:update()
+            end) or kit.h(0)
+            return kit.col{
+                kit.spread(width, kit.text(opts.label, "strong", { width = input_w }), toggle, theme.touch),
+                kit.v("s"), field,
+                kit.v(opts.note and "m" or 0),
+                opts.note and kit.para(opts.note, "small", width, { color = theme.secondary }) or kit.v(0),
+            }
+        end,
+        onKeyboardClosed = function(self) self:onClose() end,
+    }
+    UIManager:show(sheet)
+    input:onShowKeyboard()
     return sheet
 end
 
