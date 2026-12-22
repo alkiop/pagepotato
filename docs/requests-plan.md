@@ -99,7 +99,7 @@ The request becomes `available` and `matchedBookId` is the library book. `GET /k
 | `metadataSources` | No | 20; each needs `providerKey`, `providerId`, `providerLabel` (100) | **Yes**: their ISBNs are tried too, up to 8 in all |
 | `language` | No | 20; stored as a short code (`English` → `en`) | **Yes, a strict filter**: files marked as another language are refused |
 | `seriesName` | No | 500 | Helps read volume numbers |
-| `seriesIndex` | No | Whole number, 0 or more; `1.5` is refused | **Yes**: a file with a different volume number is rejected as the wrong book |
+| `seriesIndex` | No | Whole number, 0 or more; `1.5` is refused | **Yes**: a file with a different volume number gets no points for matching |
 | `preferredFormats` | No | 20 | Slightly: ranks, never excludes |
 | `publishedYear`, `subtitle` | No | 0 to 9999; 500 | Only in the check after download |
 | `coverUrl` | No | 2048, `http(s)` | No, display only |
@@ -236,7 +236,7 @@ There's no idempotency key, but the joining rule does the same job while a reque
 | W1 | Potato sends the **edition's language**. | If a French record arrives first, the request is for the French book and English copies are refused. Confirmed by running Potato's own code on such a record. |
 | W2 | Potato **never sends the series number**: it expects a number, BookOrbit sends text. | Loses the check that stops volume 3 arriving for volume 2. Confirmed the same way. |
 | W3 | Someone who **joined** a request is offered "Cancel request", which fails with "Your BookOrbit account isn't allowed to request books". | Untrue, and they can't get out. |
-| W4 | A **read-only or expired key** is reported as a sign-in problem or a generic server problem, and setup accepts a read-only key. | The reader can't tell what to fix. |
+| W4 | A **read-only key** is reported as a sign-in problem, and setup accepts one. | The reader can't tell what to fix. |
 | W5 | If sources fail or time out, Potato says "BookOrbit found nothing". | Untrue; the reader gives up. |
 | W6 | An **owned book can be requested again**: only one record per book is checked, and if the check fails every row says Request. | The server doesn't stop it. |
 | W7 | A fulfilled request without a book id says it's "approved" and will download. | It never will. |
