@@ -134,7 +134,7 @@ function Tappable:init()
     if self.on_hold then self.ges_events.Hold = { GestureRange:new{ ges = "hold", range = range } } end
 end
 function Tappable:onTap(_, ges) self.on_tap(ges, self.dimen); return true end
-function Tappable:onHold() self.on_hold(); return true end
+function Tappable:onHold(_, ges) self.on_hold(ges, self.dimen); return true end
 
 function kit.tap(widget, on_tap, on_hold)
     return Tappable:new{ on_tap = on_tap, on_hold = on_hold, widget }
@@ -193,13 +193,31 @@ function kit.button(label, on_tap, width, icon)
     })
 end
 
---- One outlined pill split into choices. items = { { key, label or icon= }, ... }.
-function kit.segment(items, active, on_change, width)
-    local height, line = theme.u(34), theme.u(1)
+--- An action: an icon with a small word under it. opts: width; sub, a gray second line;
+-- mark, a widget in place of the icon.
+function kit.action(icon, label, on_tap, opts)
+    opts = opts or {}
+    local size = theme.u(24)
+    local col = kit.col{
+        align = "center",
+        CenterContainer:new{ dimen = Geom:new{ w = size, h = size }, opts.mark or kit.icon(icon, size) },
+        kit.v("xs"), kit.text(label, "small", { width = opts.width }),
+    }
+    if opts.sub then table.insert(col, kit.text(opts.sub, "small", { width = opts.width, color = theme.secondary })) end
+    return kit.tap(CenterContainer:new{
+        dimen = Geom:new{ w = opts.width or col:getSize().w, h = col:getSize().h + 2 * theme.gap.s }, col,
+    }, on_tap)
+end
+
+--- One outlined pill split into choices. items = { { key, label or icon= or mark= }, ... }.
+-- mark is a widget. height defaults to a pill's.
+function kit.segment(items, active, on_change, width, height)
+    local line = theme.u(1)
+    height = height or theme.u(34)
     local cells, tap_cells = kit.row{}, kit.row{}
     for _, item in ipairs(items) do
         local on = item[1] == active
-        local mark = item.icon and kit.icon(item.icon, theme.u(18))
+        local mark = item.mark or item.icon and kit.icon(item.icon, height - theme.u(16))
             or kit.text(item[2], "body", { color = on and theme.blue or theme.black })
         local w = width and math.floor((width - 2 * line) / #items) or mark:getSize().w + 2 * theme.gap.m
         table.insert(cells, FrameContainer:new{
@@ -207,11 +225,11 @@ function kit.segment(items, active, on_change, width)
             background = on and theme.blue_tint or theme.white,
             CenterContainer:new{ dimen = Geom:new{ w = w, h = height - 2 * line }, mark },
         })
-        table.insert(tap_cells, kit.tap(require("ui/widget/rectspan"):new{ width = w, height = theme.touch },
+        table.insert(tap_cells, kit.tap(require("ui/widget/rectspan"):new{ width = w, height = math.max(height, theme.touch) },
             function() if not on then on_change(item[1]) end end))
     end
     local size = tap_cells:getSize()
-    local dimen = Geom:new{ w = size.w + 2 * line, h = theme.touch }
+    local dimen = Geom:new{ w = size.w + 2 * line, h = size.h }
     return OverlapGroup:new{
         dimen = dimen,
         CenterContainer:new{ dimen = dimen:copy(), kit.outline(cells, { radius = math.floor(height / 2) }) },
@@ -391,7 +409,8 @@ function kit.Screen:onShow() UIManager:setDirty(self, self.tab and "full" or "fl
 function kit.Screen:onNextPage() if self.turn then self:turn(1) end; return true end
 function kit.Screen:onPrevPage() if self.turn then self:turn(-1) end; return true end
 function kit.Screen:onSwipe(_, ges)
-    if ges.direction == "west" then self:onNextPage()
+    if ges.direction == "south" and ges.pos.y < self.dimen.h / 8 then require("apps/margin/app"):quick()
+    elseif ges.direction == "west" then self:onNextPage()
     elseif ges.direction == "east" then self:onPrevPage() end
     return true
 end
@@ -576,7 +595,7 @@ function kit.slider(width, value, max, on_change)
     return Slider:new{ width = width, value = value, max = max, on_change = on_change }
 end
 
---- A sheet from the bottom edge. build(width) returns the content.
+--- A sheet from the bottom edge, or the top one. build(width) returns the content.
 local Sheet = InputContainer:extend{}
 
 function Sheet:init()
@@ -588,15 +607,13 @@ end
 function Sheet:layout()
     local width = self.dimen.w
     if self.frame then self.frame:free() end
+    local edge = kit.rule(width, theme.black, theme.u(1))
+    local content = kit.row{ kit.h(theme.margin), self.build(width - 2 * theme.margin, self), kit.h(theme.margin) }
     self.frame = FrameContainer:new{
         background = theme.white, bordersize = 0, padding = 0, margin = 0,
-        kit.col{
-            kit.rule(width, theme.black, theme.u(1)),
-            kit.v("l"),
-            kit.row{ kit.h(theme.margin), self.build(width - 2 * theme.margin, self), kit.h(theme.margin) },
-            kit.v("l"),
-        },
+        self.at_top and kit.col{ kit.v("l"), content, kit.v("l"), edge } or kit.col{ edge, kit.v("l"), content, kit.v("l") },
     }
+    if self.at_top then self[1] = self.frame return end
     self[1] = BottomContainer:new{
         dimen = Geom:new{ w = width, h = self.dimen.h - (self.lift and self.lift() or 0) }, self.frame,
     }
@@ -621,13 +638,14 @@ function Sheet:onClose()
     return true
 end
 
-function kit.sheet(build, on_close)
-    local sheet = Sheet:new{ build = build, on_close = on_close }
+function kit.sheet(build, on_close, at_top)
+    local sheet = Sheet:new{ build = build, on_close = on_close, at_top = at_top }
     UIManager:show(sheet)
     return sheet
 end
 
---- One line of text entry above the keyboard. on_done gets the trimmed text, never an empty one.
+--- One line of text entry above the keyboard. on_done gets the trimmed text, never an empty one
+-- unless opts.optional.
 -- opts: hint, text, action (the button's word); for forms also label (above the
 -- field), note (below it), secret (masked, kept untrimmed), lines (default 1),
 -- on_leave(text) when closed without the button.
@@ -645,7 +663,7 @@ function kit.prompt(opts, on_done)
             local function done()
                 local text = input:getText()
                 if not opts.secret then text = util.trim(text) end
-                if text == "" then return end
+                if text == "" and not opts.optional then return end
                 opts.on_leave = nil
                 sheet:onClose()
                 on_done(text)

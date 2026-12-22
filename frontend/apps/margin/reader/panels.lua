@@ -11,7 +11,6 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local InputContainer = require("ui/widget/container/inputcontainer")
 local Layer = require("apps/margin/reader/layer")
-local LeftContainer = require("ui/widget/container/leftcontainer")
 local TextWidget = require("ui/widget/textwidget")
 local TextBoxWidget = require("ui/widget/textboxwidget")
 local UIManager = require("ui/uimanager")
@@ -24,24 +23,8 @@ local panels = {}
 
 local function app() return require("apps/margin/app") end
 
---- Words spread from margin to margin; the space between belongs to their touch areas.
--- words = { { label, fn }, ... }
-local function wordRow(width, words)
-    local row, texts, gap = kit.row{}, {}, width
-    for i, word in ipairs(words) do
-        texts[i] = kit.text(word[1], "body")
-        gap = gap - texts[i]:getSize().w
-    end
-    gap = math.floor(gap / math.max(1, #words - 1))
-    for i, word in ipairs(words) do
-        local edge = i == 1 and "left" or i == #words and "right" or nil
-        table.insert(row, kit.target(texts[i], word[2], texts[i]:getSize().w + math.floor(gap / (edge and 2 or 1)), edge))
-    end
-    return row
-end
-
 ---------------------------------------------------------------------------
--- The overlay: top bar, scrubber, Aa and Light
+-- Tapping the page: the toolbar and where you are
 ---------------------------------------------------------------------------
 
 --- The whole book as a line, blue as far as it is read, with a tick per chapter.
@@ -82,50 +65,50 @@ local function chapterTicks(reader)
     return out
 end
 
-local function topBar(reader, layer, width)
-    local height = theme.u(56)
-    local size = theme.u(22)
-    local right = kit.row{
-        kit.target(kit.icon("search", size), function() layer:onClose(); panels.search(reader) end),
-        kit.target(kit.icon(reader.ui.bookmark:isPageBookmarked() and "bookmark-on" or "bookmark", size), function()
+--- One row of icons with their words: Back at the left margin, the rest up to the right one.
+local function toolbar(reader, layer, width)
+    local cell = theme.u(82)
+    local function leaving(fn) return function() layer:onClose(); fn(reader) end end
+    local aa = kit.text("Aa", "toolbar")
+    local tools = kit.row{
+        kit.action(nil, "Text", leaving(panels.type), { width = cell, mark = aa }),
+        kit.action("contents", "Contents", leaving(panels.contents), { width = cell }),
+        kit.action("notes", "Notes", leaving(panels.notes), { width = cell }),
+        kit.action("search", "Search", leaving(panels.search), { width = cell }),
+        kit.action(reader.ui.bookmark:isPageBookmarked() and "bookmark-on" or "bookmark", "Bookmark", function()
             reader.ui.bookmark:onToggleBookmark()
             layer:update()
-        end, nil, "right"),
+        end, { width = cell }),
     }
-    local back = kit.tap(LeftContainer:new{ dimen = Geom:new{ w = theme.touch, h = height }, kit.icon("back") },
-        function() layer:onClose(); reader:leave() end)
-    local title = kit.text(reader.book and reader.book.title or reader.ui.doc_props.display_title, "book_m",
-        { width = width - back:getSize().w - right:getSize().w - theme.gap.m })
-    -- The hidden way to KOReader's own menus (hooks.lua): hold the title.
-    title = kit.tap(LeftContainer:new{ dimen = Geom:new{ w = title:getSize().w, h = height }, title }, function() end, function()
+    -- Cells are wider than their words; the outer words still end on the margins.
+    local back = kit.action("back", "Back", function() layer:onClose(); reader:leave() end, { width = cell })
+    -- The hidden way to KOReader's own menus (hooks.lua): hold Back.
+    back = kit.tap(back, nil, function()
         if not hooks.escapeEnabled() then return end
         layer:onClose()
         kit.prompt({ hint = "PIN", action = "OK", secret = true }, function(pin) hooks.escape(pin, reader.ui) end)
     end)
-    return kit.spread(width, kit.row{ back, title }, right, height)
+    local function slack(word) return math.floor((cell - kit.text(word, "small"):getSize().w) / 2) end
+    local left, right = theme.margin - slack("Back"), theme.margin - slack("Bookmark")
+    return kit.col{
+        kit.v("s"),
+        kit.row{ kit.h(left), back, kit.h(width - left - right - cell - tools:getSize().w), tools, kit.h(right) },
+        kit.v("xs"),
+    }
 end
 
-local function mainSheet(reader, layer, width)
-    local percent = kit.text(Format.percent(reader:percent()), "strong")
-    local chapter = reader:chapter() or reader.ui.doc_props.display_title
+--- Where you are, and the way back after a jump.
+local function placeBar(reader, layer, width)
     local from = reader:cameFrom()
-    local under = from and kit.target(kit.text("Back to " .. from, "small", { color = theme.blue }),
-        function() reader:goBack(); layer:update() end, theme.u(140), "left")
+    local place = kit.text("Page " .. reader:currentPage() .. " of " .. reader:pageCount()
+        .. " \u{00B7} " .. Format.percent(reader:percent()), "small")
+    local left = from and kit.target(kit.row{
+        kit.icon("back", theme.u(14)), kit.h("xs"), kit.text("Back to page " .. from, "small", { color = theme.blue }),
+    }, function() reader:goBack(); layer:update() end, nil, "left")
         or kit.text(reader:timeLeft(), "small", { color = theme.secondary })
-    local words = {}
-    if #reader.ui.toc.toc > 0 then
-        table.insert(words, { "Contents", function() layer:onClose(); panels.contents(reader) end })
-    end
-    table.insert(words, { "Highlights", function() layer:onClose(); panels.highlights(reader) end })
-    table.insert(words, { reader.ui.rolling and "Aa" or "Page", function() layer.panel = "type"; layer:update() end })
-    if Device:hasFrontlight() then
-        table.insert(words, { "Light", function() layer.panel = "light"; layer:update() end })
-    end
     return kit.col{
-        kit.spread(width, kit.text(chapter, "strong", { width = width - percent:getSize().w - theme.gap.l }), percent),
-        kit.spread(width, under,
-            kit.text("Page " .. reader:currentPage() .. " of " .. reader:pageCount(), "small", { color = theme.secondary }),
-            theme.touch),
+        kit.text(reader:chapter() or reader.ui.doc_props.display_title, "strong", { width = width }),
+        kit.v("s"),
         Scrubber:new{
             width = width, fraction = reader:percent(), ticks = chapterTicks(reader),
             on_set = function(fraction)
@@ -133,105 +116,122 @@ local function mainSheet(reader, layer, width)
                 layer:update()
             end,
         },
-        kit.v("m"),
-        wordRow(width, words),
+        kit.spread(width, left, place, theme.touch),
     }
-end
-
---- A label left, its control in the right part.
-local function setting(width, label, control)
-    return kit.spread(width, kit.text(label, "body"), control, theme.u(52))
-end
-
-local function stepper(reader, layer, width, key)
-    local levels = Defaults.LEVELS[key]
-    return kit.slider(math.floor(width * 0.62), Defaults.level(key) - 1, #levels - 1, function(at)
-        reader:set(key, levels[at + 1])
-        layer:update()
-    end)
-end
-
-local function typeSheet(reader, layer, width)
-    local wide = math.floor(width * 0.62)
-    if reader.ui.paging then
-        return setting(width, "White edges", kit.segment({ { 1, "Trimmed" }, { 3, "Shown" } },
-            reader.ui.document.configurable.trim_page == 3 and 3 or 1, function(value)
-                reader:setTrim(value == 1)
-                layer:update()
-            end, wide))
-    end
-    local function set(key, value) reader:set(key, value); layer:update() end
-    local font = kit.target(kit.row{ kit.text(Defaults.get("font"), "body"), kit.h("s"), kit.icon("forward", theme.u(14)) },
-        function() layer.panel = "fonts"; layer:update() end, wide, "right")
-    return kit.col{
-        setting(width, "Font", font),
-        setting(width, "Size", stepper(reader, layer, width, "size")),
-        setting(width, "Line spacing", stepper(reader, layer, width, "line_spacing")),
-        setting(width, "Margins", stepper(reader, layer, width, "margins")),
-        setting(width, "Alignment", kit.segment({ { "justify", "Justified" }, { "left", "Left" } }, Defaults.get("align"),
-            function(value) set("align", value) end, wide)),
-        setting(width, "Weight", kit.segment({ { false, "Regular" }, { true, "Bold" } }, Defaults.get("bold"),
-            function(value) set("bold", value) end, wide)),
-    }
-end
-
---- Each font named in its own letters.
-local function fontSheet(reader, layer, width)
-    local fonts, per_page, current = Defaults.fonts(), 6, Defaults.get("font")
-    local pages = math.ceil(#fonts / per_page)
-    layer.font_page = math.min(layer.font_page or 1, pages)
-    local col = kit.col{
-        kit.tap(kit.row{
-            LeftContainer:new{ dimen = Geom:new{ w = theme.touch, h = theme.touch }, kit.icon("back") }, kit.text("Font", "strong"),
-        }, function() layer.panel = "type"; layer:update() end),
-    }
-    for i = (layer.font_page - 1) * per_page + 1, math.min(#fonts, layer.font_page * per_page) do
-        local font = fonts[i]
-        table.insert(col, kit.item(width, TextWidget:new{
-            text = font.name, face = Font:getFace(font.file, theme.style.body[2] + 1, font.index), fgcolor = theme.black,
-            max_width = width - theme.touch,
-        }, font.name == current and kit.icon("check") or nil, function() reader:set("font", font.name); layer:update() end))
-    end
-    if pages > 1 then
-        table.insert(col, kit.pager(width, layer.font_page, pages, function(step)
-            layer.font_page = layer.font_page + step
-            layer:update()
-        end))
-    end
-    return col
-end
-
-local LIGHT_STEPS = 20
-
-local function lightSheet(layer, width)
-    local powerd = Device:getPowerDevice()
-    local function row(label, value, min, max, set)
-        return setting(width, label, kit.slider(math.floor(width * 0.72),
-            math.floor((value - min) / (max - min) * LIGHT_STEPS + 0.5), LIGHT_STEPS, function(at)
-                set(min + math.floor((max - min) * at / LIGHT_STEPS + 0.5))
-                layer:update()
-            end))
-    end
-    local col = kit.col{
-        row("Brightness", powerd:frontlightIntensity(), powerd.fl_min, powerd.fl_max, function(v) powerd:setIntensity(v) end),
-    }
-    if Device:hasNaturalLight() then
-        table.insert(col, row("Warmth", powerd:frontlightWarmth(), 0, 100, function(v) powerd:setWarmth(v) end))
-    end
-    return col
 end
 
 function panels.overlay(reader)
     Layer.show(reader.ui, {
-        panel = "main",
-        top = function(width, layer) return topBar(reader, layer, width) end,
-        bottom = function(width, layer)
-            if layer.panel == "type" then return typeSheet(reader, layer, width) end
-            if layer.panel == "fonts" then return fontSheet(reader, layer, width) end
-            if layer.panel == "light" then return lightSheet(layer, width) end
-            return mainSheet(reader, layer, width)
-        end,
+        top = function(width, layer) return toolbar(reader, layer, width) end,
+        bottom = function(width, layer) return placeBar(reader, layer, width) end,
     })
+end
+
+---------------------------------------------------------------------------
+-- Aa
+---------------------------------------------------------------------------
+
+local PICTURES = theme.u(44) -- height of a row of pictured choices
+
+--- A small A, the steps between, a large A.
+local function sizeRow(reader, layer, width)
+    local levels, at = Defaults.LEVELS.size, Defaults.level("size")
+    local ticks = {}
+    for i = 1, #levels do ticks[i] = (i - 1) / (#levels - 1) end
+    local function set(i)
+        i = math.max(1, math.min(#levels, i))
+        if i == at then return end
+        Defaults.set("size", levels[i])
+        layer:update()
+    end
+    local small = kit.target(kit.text("A", "strong"), function() set(at - 1) end, nil, "left")
+    local large = kit.target(kit.text("A", "title"), function() set(at + 1) end, nil, "right")
+    return kit.row{
+        small,
+        Scrubber:new{
+            width = width - small:getSize().w - large:getSize().w, fraction = (at - 1) / (#levels - 1), ticks = ticks,
+            on_set = function(fraction) set(math.floor(fraction * (#levels - 1) + 0.5) + 1) end,
+        },
+        large,
+    }
+end
+
+--- The fonts side by side, each named in its own letters; four at a time.
+local function fontRow(reader, layer, width)
+    local fonts, current, per_page = Defaults.fonts(), Defaults.get("font"), 4
+    local pages = math.ceil(#fonts / per_page)
+    if not layer.font_page then
+        layer.font_page = 1
+        for i, font in ipairs(fonts) do
+            if font.name == current then layer.font_page = math.ceil(i / per_page) end
+        end
+    end
+    local side = pages > 1 and theme.touch or 0
+    local room = width - 2 * side
+    local items = {}
+    for i = (layer.font_page - 1) * per_page + 1, math.min(#fonts, layer.font_page * per_page) do
+        local font = fonts[i]
+        table.insert(items, { font.name, mark = TextWidget:new{
+            text = font.name, face = Font:getFace(font.file, theme.style.body[2], font.index),
+            fgcolor = theme.black, max_width = math.floor(room / per_page) - theme.gap.m,
+        } })
+    end
+    local segment = kit.segment(items, current, function(name) Defaults.set("font", name); layer:update() end, room, PICTURES)
+    if pages == 1 then return segment end
+    local function turn(icon, step, align)
+        return kit.target(kit.icon(icon), function()
+            layer.font_page = (layer.font_page + step - 1) % pages + 1
+            layer:update()
+        end, side, align)
+    end
+    return kit.row{ turn("back", -1, "left"), segment, turn("forward", 1, "right") }
+end
+
+--- A word over a row of pictures to choose from.
+local function pictured(reader, layer, width, label, key, value, items)
+    return kit.col{
+        kit.text(label, "small"), kit.v("s"),
+        kit.segment(items, value, function(to) Defaults.set(key, to); layer:update() end, width, PICTURES),
+    }
+end
+
+--- One sheet for how text looks. The page above it changes at once.
+function panels.type(reader)
+    if reader.ui.paging then
+        Layer.show(reader.ui, { bottom = function(width, layer)
+            return kit.spread(width, kit.text("White edges", "body"), kit.segment({ { 1, "Trimmed" }, { 3, "Shown" } },
+                reader.ui.document.configurable.trim_page == 3 and 3 or 1, function(value)
+                    reader:setTrim(value == 1)
+                    layer:update()
+                end, math.floor(width * 0.6)))
+        end })
+        return
+    end
+    Layer.show(reader.ui, { bottom = function(width, layer)
+        local half = math.floor((width - theme.gap.l) / 2)
+        local function levels(key, picture)
+            local items = {}
+            for i, value in ipairs(Defaults.LEVELS[key]) do items[i] = { value, icon = picture .. "-" .. i } end
+            return items, Defaults.LEVELS[key][Defaults.level(key)]
+        end
+        local spacing, spaced = levels("line_spacing", "spacing")
+        local margins, margin = levels("margins", "margins")
+        return kit.col{
+            sizeRow(reader, layer, width), kit.v("m"),
+            fontRow(reader, layer, width), kit.v("l"),
+            kit.row{
+                pictured(reader, layer, half, "Line spacing", "line_spacing", spaced, spacing), kit.h("l"),
+                pictured(reader, layer, half, "Margins", "margins", margin, margins),
+            },
+            kit.v("l"),
+            kit.row{
+                pictured(reader, layer, half, "Alignment", "align", Defaults.get("align"),
+                    { { "justify", icon = "align-justify" }, { "left", icon = "align-left" } }), kit.h("l"),
+                pictured(reader, layer, half, "Weight", "bold", Defaults.get("bold"),
+                    { { false, mark = kit.text("Aa", "body") }, { true, mark = kit.text("Aa", "strong") } }),
+            },
+        }
+    end })
 end
 
 ---------------------------------------------------------------------------
@@ -276,33 +276,30 @@ function panels.contents(reader)
 end
 
 --- A row of fixed height: two lines from the book above a gray one.
-local function quoteRow(width, text, note, meta, on_tap)
+local function quoteRow(width, text, note, meta, on_tap, on_hold)
     local gray = kit.text(note, "small", { width = width - meta:getSize().w - theme.gap.l, color = theme.secondary })
     local quote = kit.para(text, "prose", width, { lines = 2 })
     local missing = 2 * quote:getLineHeight() - quote:getSize().h
     return kit.tap(kit.col{
         kit.v("m"), quote, kit.v(math.max(0, missing) + theme.gap.s),
         kit.spread(width, gray, meta), kit.v("m"), kit.rule(width),
-    }, on_tap)
+    }, on_tap, on_hold)
 end
 
-function panels.highlights(reader)
+function panels.notes(reader)
     local list = reader.ui.annotation.annotations
     local pages = reader:pageCount()
-    listPage("Highlights", list, function(page, item, width)
+    listPage("Notes", list, function(page, item, width)
         local meta = kit.text(Format.percent((item.pageno or 1) / pages), "small", { color = theme.secondary })
         local text = item.drawer and util.trim(item.text or "") or "Bookmark"
         local note = item.note and "Note: " .. item.note:gsub("%s+", " ") or item.chapter or ""
         return quoteRow(width, text, note, meta, function()
-            panels.highlight(reader, reader.ui.annotation:getItemIndex(item), {
-                go = function()
-                    page:onBack()
-                    reader:go(reader.ui.rolling and "GotoXPointer" or "GotoPage", item.page)
-                end,
-                changed = function() page:update() end,
-            })
+            page:onBack()
+            reader:go(reader.ui.rolling and "GotoXPointer" or "GotoPage", item.page)
+        end, function(_, dimen)
+            panels.marked(reader, reader.ui.annotation:getItemIndex(item), { dimen }, function() page:update() end)
         end)
-    end, nil, "No highlights yet. Hold a word on the page, then drag to the end of the passage.")
+    end, nil, "No notes yet. Hold a word on the page, then drag to the end of the passage.")
 end
 
 ---------------------------------------------------------------------------
@@ -322,54 +319,79 @@ local function setNote(reader, item, text)
 end
 
 local function askNote(reader, item, done)
-    kit.prompt({ hint = "Note", text = item.note, action = "Save", lines = 4 }, function(text)
-        setNote(reader, item, text)
+    kit.prompt({ hint = "Note", text = item.note, action = "Save", lines = 4, optional = true }, function(text)
+        if text == "" and not item.note then return end
+        setNote(reader, item, text ~= "" and text or nil)
         if done then done() end
     end)
 end
 
---- What to do with the words just selected. Goes to the top edge when they are at the bottom.
+--- Where a passage is on the screen.
+local function screenBoxes(reader, passage)
+    local ui = reader.ui
+    if ui.rolling then return ui.document:getScreenBoxesFromPositions(passage.pos0, passage.pos1, true) or {} end
+    local boxes = {}
+    for _, box in ipairs(passage.pboxes or passage.sboxes or {}) do
+        local shown = ui.view:pageToScreenTransform(passage.pos0.page, box)
+        if shown then table.insert(boxes, shown) end
+    end
+    return boxes
+end
+
+--- What to do with the words just selected.
 function panels.selection(reader)
     local highlight = reader.ui.highlight
     local selected = highlight.selected_text
-    if not selected then return end
-    local layer
-    local function close() layer.on_close = nil; layer:onClose() end
+    if not selected or not selected.pos0 then return highlight:clear() end
     local function save()
         local index = highlight:saveHighlight()
-        close()
-        highlight:clear()
         return reader.ui.annotation.annotations[index]
     end
-    local words = {
-        { "Highlight", save },
-        { "Note", function()
+    local actions = {
+        { "highlight", "Highlight", save },
+        { "note", "Note", function()
             local item = save()
             if item then askNote(reader, item) end
         end },
-        { "Copy", function()
-            Device.input.setClipboardText(util.cleanupSelectedText(selected.text))
-            close()
-            highlight:clear()
-        end },
+        { "copy", "Copy", function() Device.input.setClipboardText(util.cleanupSelectedText(selected.text)) end },
     }
     if #(reader.ui.dictionary.enabled_dict_names or {}) > 0 then
-        table.insert(words, { "Look up", function() close(); highlight:lookupDict() end })
+        table.insert(actions, { "lookup", "Look up", function() panels.lookup(reader, selected.text) end })
     end
-    local boxes = selected.sboxes
-    local low = boxes and #boxes > 0 and boxes[#boxes].y + boxes[#boxes].h > reader.ui.dimen.h - theme.u(120)
-    local function row(width) return wordRow(width, words) end
-    layer = Layer.show(reader.ui, {
-        top = low and row or nil, bottom = not low and row or nil,
+    -- The selection goes with the bar; `selected` outlives it for the action.
+    for _, action in ipairs(actions) do
+        local run = action[3]
+        action[3] = function()
+            highlight.selected_text = selected
+            run()
+            highlight.selected_text = nil
+            UIManager:setDirty(reader.ui.dialog, "ui")
+        end
+    end
+    Layer.show(reader.ui, {
+        beside = { boxes = screenBoxes(reader, selected), actions = actions },
         on_close = function() highlight:clear() end,
     })
+end
+
+--- What to do with a highlight. boxes: where it is, when not on the page itself.
+function panels.marked(reader, index, boxes, changed)
+    local item = reader.ui.annotation.annotations[index]
+    if not item then return end
+    local actions = { { "remove", "Remove", function()
+        reader.ui.bookmark:removeItem(item, index)
+        if changed then changed() end
+    end } }
+    if item.drawer then
+        table.insert(actions, 1, { "note", "Note", function() askNote(reader, item, changed) end })
+    end
+    Layer.show(reader.ui, { beside = { boxes = boxes or screenBoxes(reader, item), actions = actions } })
 end
 
 --- What the installed dictionaries say about a word.
 function panels.lookup(reader, word)
     local dictionary = reader.ui.dictionary
-    local function clear() reader.ui.highlight:clear() end
-    if #(dictionary.enabled_dict_names or {}) == 0 then return clear() end
+    if #(dictionary.enabled_dict_names or {}) == 0 then return end
     word = dictionary:cleanSelection(word)
     require("ui/trapper"):wrap(function()
         dictionary.lookup_progress_msg = false
@@ -388,42 +410,7 @@ function panels.lookup(reader, word)
                 table.insert(col, kit.pager(width, n, #results, function(step) n = n + step; sheet:update() end))
             end
             return col
-        end, clear)
-    end)
-end
-
---- A highlight that exists. opts (from the list): go(), changed().
-function panels.highlight(reader, index, opts)
-    opts = opts or {}
-    local item = reader.ui.annotation.annotations[index]
-    if not item then return end
-    kit.sheet(function(width, sheet)
-        local function action(fn) return function() sheet:onClose(); fn() end end
-        local words = { { "Remove", action(function()
-            reader.ui.bookmark:removeItem(item, index)
-            if opts.changed then opts.changed() end
-        end) } }
-        if item.note then
-            table.insert(words, { "Remove note", action(function()
-                setNote(reader, item, nil)
-                if opts.changed then opts.changed() end
-            end) })
-        end
-        if item.drawer then
-            table.insert(words, { item.note and "Edit note" or "Add note", action(function() askNote(reader, item, opts.changed) end) })
-        end
-        if opts.go then table.insert(words, { "Go to page", action(opts.go) }) end
-        local col = kit.col{}
-        if opts.go and item.drawer then
-            table.insert(col, kit.para(util.trim(item.text or ""), "prose", width, { lines = 8 }))
-            table.insert(col, kit.v("m"))
-        end
-        if item.note then
-            table.insert(col, kit.para(item.note, "body", width, { lines = 8 }))
-            table.insert(col, kit.v("m"))
-        end
-        table.insert(col, wordRow(width, words))
-        return col
+        end)
     end)
 end
 

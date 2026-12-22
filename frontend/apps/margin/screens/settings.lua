@@ -189,7 +189,7 @@ function About:build(width)
     -- Hidden: holding the version sets the PIN for hooks.lua's escape hatch.
     local version = kit.tap(kit.item(width, "Version", app.updater.label(system.version())), nil, function()
         kit.prompt({ label = "Developer PIN", secret = true, action = "Turn on",
-            note = "For debugging. In a book, hold the title in the top bar and enter this PIN." }, function(pin)
+            note = "For debugging. In a book, tap the page, hold Back and enter this PIN." }, function(pin)
                 hooks.enableEscape(pin)
                 self:update()
             end)

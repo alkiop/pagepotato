@@ -109,7 +109,7 @@ function Reader.attach(ui)
 
     local highlight = ui.highlight
     highlight.onShowHighlightMenu = function() panels().selection(self); return true end
-    highlight.showChooseHighlightDialog = function(_, tapped) panels().highlight(self, tapped[1]); return true end
+    highlight.showChooseHighlightDialog = function(_, tapped) panels().marked(self, tapped[1]); return true end
     local onHold = highlight.onHold
     highlight.onHold = function(this, arg, ges)
         local pos = ui.view:screenToPageTransform(ges.pos)
@@ -139,6 +139,13 @@ end
 ---------------------------------------------------------------------------
 
 function Reader:onReaderReady()
+    -- crengine shows a page of its own for a file it can't read.
+    local props = self.ui.rolling and self.ui.document:getProps()
+    if props and (props.title or ""):find("^ERROR: ") then
+        self.book = nil
+        UIManager:nextTick(function() self:leave() end)
+        return
+    end
     self:setupZones()
     self.page = self:currentPage()
     self.ready = true
@@ -155,13 +162,35 @@ end
 --- Asks whether the reader got further on another device.
 function Reader:check()
     if not self.file or not self.file.hash or not self.ui.document then return end
+    Sync.onOpen(self.service, self.ui, self.file.hash, function(decision) self:offer(decision) end)
+end
+
+function Reader:offer(decision)
+    if decision.first and not decision.reset then return self:jump(decision.remote) end
+    require("apps/margin/screens/quick").close() -- one sheet at a time
+    kit.ask(Format.elsewhere(decision, self:percent()), {
+        { "Stay here", function() self:touched() end },
+        { "Go there", function() self:jump(decision.remote) end },
+    })
+end
+
+--- From quick settings: takes what is newer, or sends what we have.
+function Reader:syncNow()
+    if not self.file or not self.file.hash or app().syncing then return end
+    local function status(syncing, failed)
+        app().syncing, app().sync_error = syncing, failed
+        app():refresh()
+    end
+    status(true)
     Sync.onOpen(self.service, self.ui, self.file.hash, function(decision)
-        if decision.first and not decision.reset then return self:jump(decision.remote) end
-        if not UIManager:isWidgetShown(self.ui) then return end
-        kit.ask(Format.elsewhere(decision, self:percent()), {
-            { "Stay here", function() self:touched() end },
-            { "Go there", function() self:jump(decision.remote) end },
-        })
+        status(false)
+        self:offer(decision)
+    end, function(reached)
+        if reached then
+            Sync.push(self.service, self.ui, self.file.hash, true)
+            self.service.store:ns("sync").last_sync_at = os.time()
+        end
+        status(false, not reached or nil)
     end)
 end
 
@@ -204,7 +233,7 @@ function Reader:onRequestSuspend()
     if self.ui.statistics then self.ui.statistics:insertDB() end
     -- After this event returns: Android waits for it before the screen goes off.
     UIManager:nextTick(function()
-        if self.ui.document then Sync.onSuspend(self.service, self.ui, self.file.hash) end
+        if self.ui.document then Sync.push(self.service, self.ui, self.file.hash) end
     end)
 end
 
@@ -258,7 +287,11 @@ function Reader:setupZones()
         zone("readermenu_tap", "tap", 0, 0, 1, 1/8, overlay, turns),
         zone("readerconfigmenu_tap", "tap", 1/3, 1/3, 1/3, 1/3, overlay, turns),
         zone("readerfooter_tap", "tap", 0, 1 - strip, 1/3, strip, function() self:cycleFooter(); return true end, turns),
-        zone("readermenu_swipe", "swipe", 0, 0, 1, 1/8, function(ges) return ges.direction == "south" and overlay() end, swipes),
+        zone("readermenu_swipe", "swipe", 0, 0, 1, 1/8, function(ges)
+            if ges.direction ~= "south" then return end
+            app():quick()
+            return true
+        end, swipes),
         zone("readerconfigmenu_swipe", "swipe", 0, 7/8, 1, 1/8, function(ges) return ges.direction == "north" and overlay() end, swipes),
     })
 end
@@ -300,13 +333,13 @@ end
 
 function Reader:goBack() self.ui.link:onGoBackLink() end
 
---- The percentage "Back" leads to, or nil.
+--- The page "Back" leads to, or nil.
 function Reader:cameFrom()
     local stack = self.ui.link.location_stack
     local last = stack[#stack]
     if not last then return end
     local page = last.xpointer and self.ui.document:getPageFromXPointer(last.xpointer) or last[1] and last[1].page
-    if page and page ~= self:currentPage() then return Format.percent(page / self:pageCount()) end
+    if page and page ~= self:currentPage() then return page end
 end
 
 ---------------------------------------------------------------------------
@@ -348,9 +381,8 @@ end
 
 local EVENTS = { font = "SetFont", size = "SetFontSize", line_spacing = "SetLineSpace" }
 
---- Changes how every book looks and shows it on the page at once.
-function Reader:set(key, value)
-    Defaults.set(key, value)
+--- Shows a changed default on the page at once. Defaults.set calls it.
+function Reader:apply(key, value)
     local ui = self.ui
     if key == "align" then
         ui.styletweak.global_tweaks = G_reader_settings:readSetting("style_tweaks")

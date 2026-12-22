@@ -168,9 +168,11 @@ end
 
 --- Asks the server once the page is up. jump(decision) is called when the reader was
 -- last somewhere else; decision.first when this device never had the book open.
-function Sync.onOpen(service, ui, hash, jump)
+-- Otherwise settled(reached), when given.
+function Sync.onOpen(service, ui, hash, jump, settled)
     ask(service, hash, function(answer)
-        if not answer or not ui.document then return end
+        if not ui.document then return end
+        if not answer then return settled and settled(false) end
         local progress = service.progress
         local remote = answer.remote
         local conflict = progress:conflicts()[hash]
@@ -182,7 +184,9 @@ function Sync.onOpen(service, ui, hash, jump)
         local decision = progress:compare(remote, {
             percentage = ui.potato:percent(), progress = ui.potato:position(),
             last_change = read_at or 0, page_count = ui.document:getPageCount(),
+            compared_since_open = ui.potato.compared,
         })
+        ui.potato.compared = true
         if answer.pending then
             local snap = openSnapshot(service, ui, hash)
             service.annotations:exchange(snap)
@@ -191,6 +195,8 @@ function Sync.onOpen(service, ui, hash, jump)
         if decision.action == "prompt" and (decision.newer or conflict) then
             decision.first = read_at == nil
             jump(decision)
+        elseif settled then
+            settled(true)
         end
     end)
 end
@@ -220,9 +226,15 @@ function Sync.onClosed(service, hash, done)
     end)
 end
 
---- The device goes to sleep with the book open: the position only, the rest waits.
-function Sync.onSuspend(service, ui, hash)
-    local position = openSnapshot(service, ui, hash).progress
+--- Sends the open book's position, and with `all` its highlights too. Going to sleep
+-- there is only time for the position; the rest waits.
+function Sync.push(service, ui, hash, all)
+    local snap = openSnapshot(service, ui, hash)
+    if all then
+        service.annotations:exchange(snap)
+        service.store:save()
+    end
+    local position = snap.progress
     if position and position.percentage and position.timestamp > (service.sync:bookState(hash).progressPushedAt or 0) then
         service.progress:pushOrQueue(hash, position.percentage, position.progress, position.timestamp)
         service.store:save()

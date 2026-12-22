@@ -68,6 +68,10 @@ end
 --- Replaces everything with a tab root. The new screen goes up before the old
 -- ones come down, so the stack is never empty (UIManager quits when it is).
 function App:go(tab, args)
+    if self.reading then -- signed out from the settings over an open book
+        self.reading = nil
+        require("apps/reader/readerui").instance:onClose()
+    end
     local old = self.stack
     local screen = require("apps/margin/screens/" .. tab):new(args or {})
     self.stack = { screen }
@@ -92,27 +96,16 @@ end
 --- The header's search icon.
 function App:search() self:go("library", { search = true }) end
 
---- The header's status icons: the few things worth reaching in one tap.
+--- Light, Wi-Fi and sync, from the header's status icons or a swipe down from the top.
 function App:quick()
-    local last = self.service.store:ns("sync").last_sync_at
-    kit.sheet(function(width, sheet)
-        local function row(label, value, fn)
-            return kit.item(width, label, value, function() sheet:onClose(); fn() end)
-        end
-        local function page(name) return function() self:push(require("apps/margin/screens/" .. name):new{}) end end
-        return kit.col{
-            row("Sync now", self.syncing and "Syncing" or self.sync_error and "Last sync failed" or kit.ago(last),
-                function() self:sync("manual") end),
-            row("Wi-Fi", nil, page("settings_wifi")),
-            row("All settings", nil, page("settings")),
-        }
-    end)
+    if self:signedIn() and not self:settingUp() then require("apps/margin/screens/quick").show(self) end
 end
 
 --- Tells the visible screen its data changed. Pushed screens that show books set `live`.
 function App:refresh()
     local top = self.stack[#self.stack]
     if top and not self.reading and (top.tab or top.live) then top:update() end
+    require("apps/margin/screens/quick").refresh()
 end
 
 --- Shows `message`, runs fn (which may block on the network), hides it.

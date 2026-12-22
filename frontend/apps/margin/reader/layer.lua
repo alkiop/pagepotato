@@ -1,7 +1,9 @@
---[[-- What lies over the page: a bar at the top edge, a sheet at the bottom one, or
-both, with the page showing between them. A tap on the page puts it away.
+--[[-- What lies over the page: a toolbar at the top edge, a sheet at the bottom one,
+or a small bar beside some text. A tap on the page puts it away.
 
-    Layer.show(ui, { top = function(width) .. end, bottom = .., on_close = .. })
+    Layer.show(ui, { top = function(screen_width) .. end, bottom = function(width) .. end,
+        beside = { boxes = { screen rectangles }, actions = { { icon, label, fn }, ... } },
+        on_close = .. })
 ]]
 
 local BottomContainer = require("ui/widget/container/bottomcontainer")
@@ -32,30 +34,57 @@ function Layer:init()
     self:layout()
 end
 
+--- The small bar: above the text, else below it, never on it unless it fills the page.
+function Layer:bar()
+    local row = kit.row{}
+    for i, action in ipairs(self.beside.actions) do
+        if i > 1 then table.insert(row, kit.rule(theme.hairline, theme.rule, theme.u(36))) end
+        table.insert(row, kit.action(action[1], action[2], function()
+            self:onClose()
+            action[3]()
+        end, { width = theme.u(88) }))
+    end
+    local bar = kit.outline(row, { radius = theme.u(12) })
+    local size, gap = bar:getSize(), theme.gap.m
+    local text
+    for _, box in ipairs(self.beside.boxes) do
+        text = text and text:combine(Geom:new(box)) or Geom:new{ x = box.x, y = box.y, w = box.w, h = box.h }
+    end
+    text = text or Geom:new{ x = 0, y = 0, w = self.dimen.w, h = 0 }
+    local y = text.y - gap - size.h
+    if y < gap then y = text.y + text.h + gap end
+    y = math.min(y, self.dimen.h - gap - size.h)
+    local x = text.x + math.floor((text.w - size.w) / 2)
+    bar.overlap_offset = { math.max(theme.margin, math.min(x, self.dimen.w - theme.margin - size.w)), y }
+    return bar
+end
+
 function Layer:layout()
     local width = self.dimen.w
     local edge = kit.rule(width, theme.black, theme.u(1))
-    local function frame(content, at_top)
-        local inner = kit.row{ kit.h(theme.margin), content, kit.h(theme.margin) }
-        return FrameContainer:new{
-            background = theme.white, bordersize = 0, padding = 0, margin = 0,
-            at_top and kit.col{ inner, edge } or kit.col{ edge, kit.v("l"), inner, kit.v("l") },
-        }
+    local function frame(content)
+        return FrameContainer:new{ background = theme.white, bordersize = 0, padding = 0, margin = 0, content }
     end
-    local inner_w = width - 2 * theme.margin
     if self[1] then self[1]:free() end
-    self.head = self.top and frame(self.top(inner_w, self), true)
-    self.foot = self.bottom and frame(self.bottom(inner_w, self))
+    self.head = self.top and frame(kit.col{ self.top(width, self), edge })
+    self.foot = self.bottom and frame(kit.col{
+        edge, kit.v("l"),
+        kit.row{ kit.h(theme.margin), self.bottom(width - 2 * theme.margin, self), kit.h(theme.margin) }, kit.v("l"),
+    })
+    self.float = self.beside and self:bar()
     self[1] = OverlapGroup:new{
         dimen = self.dimen:copy(),
         self.head or kit.v(0),
         self.foot and BottomContainer:new{ dimen = self.dimen:copy(), self.foot } or kit.v(0),
+        self.float or kit.v(0),
     }
 end
 
+local PARTS = { "head", "foot", "float" }
+
 --- Refreshes the bars and nothing between them. `before`: what they covered last.
 function Layer:refresh(before)
-    for _, part in ipairs({ "head", "foot" }) do
+    for _, part in ipairs(PARTS) do
         local old = before and before[part]
         if self[part] or old then
             UIManager:setDirty(self, function()
@@ -67,7 +96,9 @@ function Layer:refresh(before)
 end
 
 function Layer:covered()
-    return { head = self.head and self.head.dimen, foot = self.foot and self.foot.dimen }
+    local out = {}
+    for _, part in ipairs(PARTS) do out[part] = self[part] and self[part].dimen end
+    return out
 end
 
 function Layer:update()
@@ -81,11 +112,10 @@ end
 function Layer:onShow() self:refresh(); return true end
 
 function Layer:onTapOut(_, ges)
-    if (not self.head or ges.pos:notIntersectWith(self.head.dimen))
-            and (not self.foot or ges.pos:notIntersectWith(self.foot.dimen)) then
-        self:onClose()
+    for _, dimen in pairs(self:covered()) do
+        if ges.pos:intersectWith(dimen) then return true end
     end
-    return true
+    return self:onClose()
 end
 
 function Layer:onClose()

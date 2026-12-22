@@ -18,7 +18,7 @@ function hooks.attachReader(ui)
 end
 
 --[[ The escape hatch to KOReader's own menus, for debugging. Off until Settings,
-About sets a PIN. Then: hold the title in the reader's top bar and enter the PIN. ]]
+About sets a PIN. Then: hold Back in the reader's toolbar and enter the PIN. ]]
 
 local PIN = "margin_escape_pin"
 

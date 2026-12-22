@@ -15,8 +15,8 @@ local Defaults = {}
 
 Defaults.LEVELS = {
     size = { 14, 16, 18, 20, 22, 24, 27, 30, 34, 39, 45 },
-    line_spacing = { 75, 82, 90, 100, 112, 125 },
-    margins = { 12, 22, 32, 46, 60 },
+    line_spacing = { 80, 90, 106 },
+    margins = { 18, 32, 54 },
     refresh_every = { 1, 6, 12, 30 },
 }
 
@@ -72,6 +72,9 @@ function Defaults.set(key, value)
     else
         G:saveSetting(KEYS[key], value)
     end
+    local ReaderUI = package.loaded["apps/reader/readerui"]
+    local open = ReaderUI and ReaderUI.instance
+    if open and open.potato then open.potato:apply(key, value) end
 end
 
 --- Makes our fonts known to the book engine and fills in what was never set.
@@ -99,6 +102,10 @@ function Defaults.setup()
     G:saveSetting("copt_b_page_margin", BOTTOM)
     G:saveSetting("copt_embedded_fonts", 0)
     G:makeTrue("cre_font_family_ignore_font_names")
+    -- PDFs and comics: a whole page at a time, so nothing is cut in half.
+    G:saveSetting("kopt_page_scroll", 0)
+    G:saveSetting("kopt_zoom_mode_genus", 3) -- the page less its white edges
+    G:saveSetting("kopt_zoom_mode_type", 2)
     -- Footnotes open in place; a held word gets the same sheet as a passage.
     G:makeTrue("footnote_link_in_popup")
     G:makeTrue("footnote_popup_use_book_font")
