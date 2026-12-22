@@ -135,6 +135,28 @@ describe("Library index", function()
         assert.is_false(books:get(2).finished)
     end)
 
+    it("remembers the server's picks and a genre's books for offline", function()
+        fake:on("GET", "/api/v1/koreader/plugin/catalog/dashboard/discover", function()
+            return { status = 200, body = { discover = { { id = 3 }, { id = 99 }, { id = 1 } } } }
+        end)
+        fake:on("GET", "/api/v1/genres", function()
+            return { status = 200, body = { items = { { id = 5, name = "Horror", bookCount = 1 } }, total = 1 } }
+        end)
+        fake:on("POST", "/api/v1/genres/5/books/query", function()
+            return { status = 200, body = { items = { { id = 4 } }, total = 1 } }
+        end)
+        assert(books:refresh())
+        local picks = books:discover()
+        assert.are.equal("3 1", picks[1].id .. " " .. picks[2].id) -- 99 has left the library
+        assert.are.equal("Horror", books:genres()[1].name)
+        online = false
+        assert.is_nil(books:genreIds(5))
+        online = true
+        assert.are.equal("4", ids{ ids = books:genreIds(5) })
+        online = false
+        assert.are.same({ [4] = true }, books:genreIds(5))
+    end)
+
     it("turns publisher HTML into paragraphs", function()
         local plain = Books.plainText
         assert.are.equal("One & two\nthree\n\nFour…", plain('<p class="x">One &amp;  two<br/>three</p>\n<p>Four&hellip;</p>'))

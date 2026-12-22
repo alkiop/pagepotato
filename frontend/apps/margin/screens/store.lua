@@ -69,7 +69,7 @@ function Results:build(width, height)
         local state = result.owned and "In library" or result.requested and "Requested"
         return kit.entry(width, row_h, {
             title = book.title or book.displayTitle, subtitle = subtitle,
-            right = state or kit.text("Request", "strong"),
+            right = state or kit.pill("Request", nil, { color = theme.blue }),
         }, function()
             if result.owned then
                 local owned = app.books:get(result.owned)
@@ -239,7 +239,43 @@ function Store:build(width, height)
     return kit.col{ head, self[self.segment](self, width, height - head:getSize().h) }
 end
 
-function Store:discover(width)
+local function openGenre(genre)
+    local ids, err = app:busy("Getting " .. genre.name, function() return app.books:genreIds(genre.id) end)
+    if not ids then return complain(err) end
+    Library.open(genre.name, { ids = ids })
+end
+
+--- Genre names as pills, as many as fit in `rows` lines; the rest are behind See all.
+local function genrePills(genres, width, rows)
+    local lines, line, line_w = kit.col{}, kit.row{}, 0
+    for _, genre in ipairs(genres) do
+        local pill = kit.pill(genre.name, function() openGenre(genre) end)
+        local w = pill:getSize().w
+        if line_w > 0 and line_w + theme.gap.s + w > width then
+            table.insert(lines, line)
+            line, line_w = kit.row{}, 0
+            if #lines == rows then return lines end
+        end
+        if line_w > 0 then
+            table.insert(line, kit.h("s"))
+            line_w = line_w + theme.gap.s
+        end
+        table.insert(line, pill)
+        line_w = line_w + w
+    end
+    table.insert(lines, line)
+    return lines
+end
+
+local Genres = kit.Screen:extend{ title = "Genres", live = true }
+
+function Genres:build(width, height)
+    return kit.list(self, width, height, app.books:genres(), function(genre)
+        return kit.item(width, genre.name, tostring(genre.bookCount or ""), function() openGenre(genre) end)
+    end)
+end
+
+function Store:discover(width, height)
     local books = app.books:discover()
     if #books == 0 then
         return kit.para("Books from your library show up here after a sync.", "body", width)
@@ -265,13 +301,24 @@ function Store:discover(width)
             end, { width = w, color = not book.path and theme.blue or nil }),
         })
     end
-    return kit.col{
+    local content = kit.col{
         kit.section(width, "Discover", "See all", function()
             Library.open("Discover", { books = function() return app.books:discover() end })
         end),
         kit.v("s"),
         shelf,
+        kit.v("l"),
     }
+    local genres = app.books:genres()
+    if #genres > 0 then
+        local rows = math.floor((height - kit.col{ content }:getSize().h - theme.touch) / theme.touch)
+        content = kit.col{
+            content,
+            kit.section(width, "Browse genres", "See all", function() app:push(Genres:new{}) end),
+            genrePills(genres, width, math.max(1, math.min(4, rows))),
+        }
+    end
+    return content
 end
 
 function Store:requests(width, height)

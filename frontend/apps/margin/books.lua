@@ -74,6 +74,8 @@ function Books:refresh()
         for i, book in ipairs(shelf.discover or {}) do ids[i] = book.id end
         self.index:replace("discover", ids)
     end
+    local genres = self.service.catalog:genres()
+    if genres then self.index:replace("genres", genres) end
     self.index:save()
     if not collections then return nil, err end
     return #items
@@ -293,6 +295,30 @@ function Books:discover()
     for _, item in ipairs(self:all()) do by_id[item.id] = item end
     for _, id in ipairs(self.index:ns("discover")) do table.insert(out, by_id[id]) end
     return out
+end
+
+--- { id, name, bookCount } per genre, largest first, as of the last sync.
+function Books:genres() return self.index:ns("genres") end
+
+--- The books of a genre as a set of ids: asked for each time, from the last answer when offline.
+function Books:genreIds(id)
+    local cache = self.index:ns("genre_books")
+    local list, err = cache[tostring(id)], { kind = "network", transient = true }
+    if self:reachable() then
+        local fresh
+        fresh, err = self.service.catalog:genreBooks(id)
+        if fresh then
+            list = fresh
+            cache[tostring(id)] = fresh
+            self.index:save()
+        else
+            self:noteFailure(err)
+        end
+    end
+    if not list then return nil, err end
+    local ids = {}
+    for _, book_id in ipairs(list) do ids[book_id] = true end
+    return ids
 end
 
 --- { title, count, ids (a set) } per collection, by name. Works offline.

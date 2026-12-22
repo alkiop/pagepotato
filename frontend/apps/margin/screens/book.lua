@@ -5,7 +5,7 @@ local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
 local theme = require("apps/margin/theme")
 
-local Book = kit.Screen:extend{ live = true, page = 1 }
+local Book = kit.Screen:extend{ title = "", live = true, page = 1 }
 
 ---------------------------------------------------------------------------
 -- What can be done to a book, here and from a long press in the library
@@ -103,7 +103,7 @@ function Book:head(book, width)
         or kit.button("Download", function()
             app:download(book)
             app:refresh()
-        end, nil, "download"))
+        end))
 
     local filler = math.max(0, cover_h - top:getSize().h - bottom:getSize().h)
     return kit.row{
@@ -120,10 +120,10 @@ function Book:build(width, height)
     app.books:fetchCovers({ book }, function() self:update() end)
 
     local head = self:head(book, width)
-    local actions = kit.row{ kit.target(kit.text(finishedLabel(book), "body"), function() toggleFinished(book) end) }
+    local actions = kit.row{ kit.pill(finishedLabel(book), function() toggleFinished(book) end) }
     if book.path then
-        table.insert(actions, kit.h("l"))
-        table.insert(actions, kit.target(kit.text("Remove download", "body"), function() removeDownload(book) end))
+        table.insert(actions, kit.h("s"))
+        table.insert(actions, kit.pill("Remove download", function() removeDownload(book) end))
     end
 
     local room = height - head:getSize().h - theme.gap.l - theme.touch - actions:getSize().h - theme.gap.m

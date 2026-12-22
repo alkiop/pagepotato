@@ -18,7 +18,7 @@ local COLUMNS, ROWS, LIST_ROWS = 3, 3, 8
 
 -- mode: books | lists; filter, sort and view apply to books.
 local DEFAULTS = { mode = "books", filter = "all", sort = "added", view = "grid" }
-local FILTERS = { { "all", "All" }, { "reading", "Reading" }, { "device", "On device" }, { "cloud", "Not downloaded" }, { "finished", "Finished" } }
+local FILTERS = { { "all", "All" }, { "reading", "Reading" }, { "device", "On device" }, { "cloud", "In cloud" }, { "finished", "Finished" } }
 -- order for books:list, pill, the header's words
 local SORTS = { { "added", "Recent", "Recently added" }, { "title", "Title", "By title" },
     { "author", "Author", "By author" } }
@@ -34,6 +34,7 @@ local EMPTY = {
 
 local function named(options, id)
     for _, option in ipairs(options) do if option[1] == id then return option end end
+    return options[1]
 end
 
 function Library:setup()
@@ -99,12 +100,13 @@ function Library:controls(width)
     local left = kit.row{ kit.segment({ { "books", "Books" }, { "lists", "Lists" } }, prefs.mode,
         function(mode) self:choose("mode", mode) end) }
     if prefs.mode == "lists" then return kit.spread(width, left, kit.h(0)) end
-    local function filterLabel(option)
+    local function counted(option)
         return option[2] .. " " .. #app.books:list{ filter = option[1] ~= "all" and option[1] or nil }
     end
+    local filter = named(FILTERS, prefs.filter)
     table.insert(left, kit.h("s"))
-    table.insert(left, kit.pill(filterLabel(named(FILTERS, prefs.filter)), function()
-        self:pick("filter", "Show", FILTERS, filterLabel)
+    table.insert(left, kit.pill(filter[1] == "all" and counted(filter) or filter[2], function()
+        self:pick("filter", "Show", FILTERS, counted)
     end, { chevron = true, on = prefs.filter ~= "all" }))
     return kit.spread(width, left, kit.row{
         kit.pill(named(SORTS, prefs.sort)[2], function()
@@ -214,13 +216,13 @@ function Library:build(width, height)
     local filter, view = self.tab and self.prefs.filter or "all", self.prefs.view
     local books = self.books and self.books() or app.books:list{
         filter = filter ~= "all" and filter or nil,
-        sort = self.series and "series" or self.prefs.sort,
+        sort = self.series and "series" or named(SORTS, self.prefs.sort)[1],
         q = self.q, ids = self.ids, series = self.series,
     }
     if #books == 0 then
         local text = EMPTY[filter]
         if self.q then text = "Nothing in your library matches " .. self.title .. ". You can request it in the Store."
-        elseif self.title then text = "This collection is empty."
+        elseif self.title then text = "There are no books here."
         elseif filter == "all" and app.syncing then text = "Getting your library" end
         return kit.col{ head, empty(text, width, height) }
     end
