@@ -4,14 +4,19 @@
 Implements just the routes Margin's service calls (docs/bookorbit-api.md) with
 both auth schemes: an API key (Bearer or X-Api-Key) for general /api/v1 routes
 and the KOReader sync login (x-auth-user / x-auth-key = md5(password)) for
-/api/v1/koreader/... routes. Books are tiny generated EPUBs.
+/api/v1/koreader/... routes. Books are two tiny generated EPUBs, or with --demo
+about 30 public-domain books with covers, series, collections and requests
+(demo.py, needs Pillow). Fields the doc only names follow BookOrbit v3.13.0's
+packages/types/src/koreader.ts and book-request.ts. Like the real server, list
+routes answer 400 to query parameters they don't know.
 
-    python3 tools/margin/mock-bookorbit/server.py [--port 0]   # prints the port
+    python3 tools/margin/mock-bookorbit/server.py [--port 0] [--demo]   # prints the port
 
 Test controls (not part of BookOrbit):
     POST /__mock/reset
     POST /__mock/requests/<id>   {"status": "available", "matchedBookId": 2}
     POST /__mock/annotations/<hash>  {"add": [...]}   queued for the next exchange
+    GET  /__mock/covers/<name>   a --demo cover, where search results and requests point coverUrl
     GET  /__mock/state           what the server received (progress, annotations,
                                  page stats, states, sweeps, last request headers)
 """
@@ -19,17 +24,30 @@ import argparse
 import hashlib
 import io
 import json
+import random
 import re
+import sys
 import threading
 import time
+import unicodedata
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 API_KEY = "bok_" + "a" * 49
 KO_USER = "reader"
 KO_KEY = hashlib.md5(b"correct horse").hexdigest()
 DOWNLOAD_VARIANT_ETAG = '"v1"'
+CATALOG_BASE = "/api/v1/koreader/plugin/catalog"
+READING, FINISHED = ("reading", "rereading", "on_hold"), ("read", "skimmed", "abandoned")
+READ_STATUSES = ("unread", "want_to_read", "reading", "on_hold", "read", "abandoned")
+# KOReader's sidecar statuses and BookOrbit's (server: koreader-plugin.service.ts).
+FROM_DEVICE = {"reading": "reading", "complete": "read", "abandoned": "abandoned"}
+TO_DEVICE = {"read": "complete", "skimmed": "complete", "on_hold": "abandoned", "abandoned": "abandoned"}
+ACTIVE_REQUESTS = ("pending", "approved", "searching", "grabbed", "downloading", "importing", "needs_review")
+FILTERS = {"q", "readStatus", "format", "ids", "libraryId", "collectionId", "smartScopeId", "author", "series", "seriesId"}
+BOOK_PARAMS = FILTERS | {"page", "offset", "size", "sort", "order", "buckets"}
+DEMO = None  # the demo module, when running with --demo
 
 
 def make_epub(title, author, seed):
@@ -62,30 +80,415 @@ def partial_md5(data):
     return md5.hexdigest()
 
 
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
+
+
+def fold(text):
+    """Case- and accent-insensitive form, for search and sorting."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)).casefold()
+
+
+def sort_name(author):
+    first, _, last = author.rpartition(" ")
+    return fold(last + " " + first)
+
+
+def bucket(status):
+    return "reading" if status in READING else "finished" if status in FINISHED else "unread"
+
+
+def letter(text):
+    initial = fold(text)[:1].upper()
+    return initial if "A" <= initial <= "Z" else "#"
+
+
+def jump_buckets(names):
+    first = {}
+    for index, name in enumerate(names):
+        first.setdefault(letter(name), index)
+    return [{"key": key, "index": index} for key, index in first.items()]
+
+
+class BadRequest(Exception):
+    pass
+
+
+def number(query, key, default=None, low=1, high=2 ** 31):
+    try:
+        value = int(query.get(key, default)) if query.get(key, default) is not None else None
+    except (TypeError, ValueError):
+        raise BadRequest("%s must be an integer number" % key)
+    if value is not None and not low <= value <= high:
+        raise BadRequest("%s must be between %d and %d" % (key, low, high))
+    return value
+
+
+def choice(query, key, allowed, default=None):
+    value = query.get(key, default)
+    if value is not None and value not in allowed:
+        raise BadRequest("%s must be one of the following values: %s" % (key, ", ".join(allowed)))
+    return value
+
+
+def only(query, allowed):
+    unknown = sorted(set(query) - set(allowed))
+    if unknown:
+        raise BadRequest("property %s should not exist" % unknown[0])
+
+
+def id_list(value):
+    return [int(v) for v in (value.split(",") if isinstance(value, str) else value) if str(v).strip().isdigit()]
+
+
 class State:
     def __init__(self):
         self.lock = threading.Lock()
-        self.books = {}
-        for book_id, (title, author) in enumerate([("Mock Book One", "Ann Author"), ("Mock Book Two", "Bob Writer")], 1):
-            data = make_epub(title, author, book_id)
-            self.books[book_id] = {
-                "id": book_id, "title": title, "authors": [author], "data": data,
-                "fileId": book_id * 10, "hash": partial_md5(data),
-            }
+        self.now = time.time()
+        self.books, self.collections, self.series, self.authors = {}, [], [], []
         self.ko = {"progress": {}, "annotations": {}, "inject": {}, "stats": [], "states": [], "sweeps": [],
                    "bulk": [], "last_headers": {}}
         self.requests = {}
         self.next_request = 1
+        if DEMO:
+            self.seed_demo()
+        else:
+            for title, author in [("Mock Book One", "Ann Author"), ("Mock Book Two", "Bob Writer")]:
+                data = make_epub(title, author, len(self.books) + 1)
+                self.add_book({"title": title, "authors": [author], "added": 2 - len(self.books)}, data)
 
+    def add_book(self, spec, data):
+        book_id = len(self.books) + 1
+        added = self.now - spec["added"] * 86400
+        percent = spec.get("percent")
+        if spec.get("series") and spec["series"] not in self.series:
+            self.series.append(spec["series"])
+        self.authors += [a for a in spec["authors"] if a not in self.authors]
+        self.books[book_id] = {
+            "id": book_id, "title": spec["title"], "authors": spec["authors"], "data": data,
+            "fileId": book_id * 10, "hash": partial_md5(data), "added": added, "updated": added,
+            "series": spec.get("series"), "index": spec.get("index"), "status": spec.get("status"), "percent": percent,
+            "read": None if percent is None else max(added, self.now - spec.get("read_days", spec["added"] * 0.5) * 86400),
+            "rating": spec.get("rating"), "review": None, "about": spec.get("about"), "year": spec.get("year"),
+            "genres": spec.get("genres", []), "collections": spec.get("collections", []),
+            "language": spec.get("language", "en"), "cover": spec.get("cover", True), "spec": spec,
+        }
+        return self.books[book_id]
+
+    def seed_demo(self):
+        self.collections = DEMO.COLLECTIONS
+        for spec, data, chapters in DEMO.library():
+            book = self.add_book(spec, data)
+            if chapters:
+                self.seed_position(book, [c for c in chapters if not c["part"]])
+        works = {w["title"]: w for w in DEMO.BOOKS + DEMO.CANDIDATES}
+        for title, status, asked, changed, note in reversed(DEMO.REQUESTS):  # oldest first, so ids follow dates
+            item = self.add_request(dict(self.candidate(works[title]), title=title), status)
+            decided = iso(self.now - changed * 86400) if status != "pending" else None
+            item.update(createdAt=iso(self.now - asked * 86400), updatedAt=iso(self.now - changed * 86400), decidedAt=decided)
+            item["decisionNote" if status == "rejected" else "statusReason"] = note
+            if status == "available":
+                item["matchedBookId"] = next(b["id"] for b in self.books.values() if b["title"] == title)
+
+    def seed_position(self, book, chapters):
+        """A position (and two highlights) made elsewhere, for books in progress."""
+        if book["status"] != "reading":
+            return
+        fraction = book["percent"] / 100
+        at = chapters[min(len(chapters) - 1, int(fraction * len(chapters)))]
+        self.ko["progress"][book["hash"]] = {
+            "document": book["hash"], "percentage": fraction, "device": "web", "device_id": "bookorbit-web",
+            "progress": "/body/DocFragment[%d]/body/p[%d]/text().0" % (at["spine"], len(at["paragraphs"]) // 2),
+            "timestamp": int(book["read"])}
+        first, adds = chapters[0], []
+        for n, (color, note) in enumerate([("yellow", None), ("blue", "Worth coming back to.")], 1):
+            text = first["paragraphs"][n - 1]
+            text = text[:max(text.find(". ") + 1, 0) or 80]
+            pos = "/body/DocFragment[%d]/body/p[%d]/text()." % (first["spine"], n)
+            made = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(book["read"] - 3600 + n * 60))
+            adds.append({"serverId": book["id"] * 100 + n, "version": 1, "datetime": made, "datetimeUpdated": made,
+                         "drawer": "lighten", "color": color, "text": text, "note": note, "chapter": first["title"],
+                         "posFormat": "xpointer", "pos0": pos + "0", "pos1": pos + str(len(text)), "pageno": None})
+        self.ko["inject"][book["hash"]] = {"add": adds}
+
+    # ---- requests ----
+    def candidate(self, work):
+        """A metadata search result. coverUrl is a path until the handler knows the host."""
+        fields = {"provider": "openlibrary", "providerId": "mock-" + hashlib.md5(work["title"].encode()).hexdigest()[:8],
+                  "title": work["title"], "authors": work["authors"], "description": work.get("about"),
+                  "publishedYear": work["year"], "language": work.get("language", "en"), "seriesName": work.get("series"),
+                  "seriesIndex": work.get("index"), "genres": work.get("genres"),
+                  "coverUrl": work["cover"] and "/__mock/covers/" + quote(work["title"], safe="")}
+        return {k: v for k, v in fields.items() if v is not None}
+
+    def add_request(self, body, status="pending"):
+        now = iso(time.time())
+        index = body.get("seriesIndex")
+        item = {"id": self.next_request, "userId": 1, "requesterUsername": "ann", "requesterName": "Ann Reader",
+                "mediaKind": body.get("mediaKind", "ebook"), "status": status, "title": body["title"],
+                "authors": body.get("authors") or [], "seriesIndex": int(index) if index is not None else None,
+                "providerKey": body.get("providerKey") or body.get("provider"), "providerId": body["providerId"],
+                "metadataSources": body.get("metadataSources") or [], "preferredFormats": body.get("preferredFormats") or ["epub"],
+                "matchedBookId": None, "targetBookId": None, "statusReason": None, "failureCode": None, "failureMeta": None,
+                "decisionNote": None, "decidedAt": None, "decidedByUserId": None, "decidedByUsername": None, "decidedByName": None,
+                "targetLibraryId": None, "targetLibraryName": None, "targetFolderId": None, "bookDockFileId": None,
+                "selfServe": False, "fulfillerUserId": None, "subscribers": [], "download": None, "dismissed": False,
+                "companionRequestId": None, "createdAt": now, "updatedAt": now}
+        for key in ("subtitle", "seriesName", "isbn10", "isbn13", "publishedYear", "language", "coverUrl", "note"):
+            item[key] = body.get(key)
+        self.requests[self.next_request] = item
+        self.next_request += 1
+        return item
+
+    # ---- catalogue ----
     def book_by_hash(self, h):
         return next((b for b in self.books.values() if b["hash"] == h), None)
 
-    def file_json(self, b):
-        return {"id": b["fileId"], "format": "epub", "role": "content", "sizeBytes": len(b["data"]),
-                "fileHash": b["hash"], "downloadVariant": "original"}
+    def move(self, book, fraction):
+        """A device pushed a position: the catalogue follows it."""
+        book["percent"], book["read"] = round(fraction * 100, 2), time.time()
+        if bucket(book["status"]) == "unread":
+            book["status"] = "reading"
+
+    def filtered(self, query):
+        only(query, BOOK_PARAMS | {"excludeIds", "cursor", "deviceId", "variant"})
+        books = list(self.books.values())
+        status = choice(query, "readStatus", ("unread", "reading", "finished"))
+        if status:
+            books = [b for b in books if bucket(b["status"]) == status]
+        if query.get("q"):
+            q = fold(str(query["q"]).strip())
+            books = [b for b in books if any(q in fold(t) for t in [b["title"], b["series"]] + b["authors"])]
+        if query.get("format") and query["format"].strip().lower() != "epub":
+            books = []
+        if query.get("ids") not in (None, ""):
+            wanted = id_list(query["ids"])
+            books = [b for b in books if b["id"] in wanted]
+        if query.get("excludeIds"):
+            dropped = set(id_list(query["excludeIds"]))
+            books = [b for b in books if b["id"] not in dropped]
+        if number(query, "libraryId", 1) != 1 or number(query, "smartScopeId"):
+            books = []
+        collection = number(query, "collectionId")
+        if collection:
+            name = self.collections[collection - 1] if collection <= len(self.collections) else None
+            books = [b for b in books if name in b["collections"]]
+        if query.get("author"):
+            books = [b for b in books if query["author"] in b["authors"]]
+        series = number(query, "seriesId")
+        if series:
+            query = dict(query, series=self.series[series - 1] if series <= len(self.series) else "\0")
+        if query.get("series"):
+            books = [b for b in books if b["series"] == query["series"]]
+        return books
+
+    def ordered(self, books, sort, order):
+        keys = {
+            "title": lambda b: fold(b["title"]),
+            "author": lambda b: (sort_name(b["authors"][0]) if b["authors"] else None),
+            "published": lambda b: b["year"],
+            "series": lambda b: b["series"] and fold(b["series"]),
+            "recently_added": lambda b: b["added"], "recently_updated": lambda b: b["updated"], "recently_read": lambda b: b["read"],
+        }
+        key = keys[sort]
+        down = (order or ("desc" if sort.startswith("recently") else "asc")) == "desc"
+        ties = sorted(books, key=lambda b: (fold(b["title"]) if sort in ("author", "published") else "", b["id"]))
+        if sort == "series":
+            ties = sorted(books, key=lambda b: float(b["index"] or 0), reverse=down)
+        return (sorted((b for b in ties if key(b) is not None), key=key, reverse=down)
+                + [b for b in ties if key(b) is None])  # books without the value go last either way
+
+    def page(self, query, linkable=True):
+        size, page = number(query, "size", 20, 1, 100), number(query, "page", 1)
+        sort = choice(query, "sort", ("title", "author", "published", "recently_added", "recently_updated", "recently_read",
+                                      "series"), "recently_added")
+        order = choice(query, "order", ("asc", "desc"))
+        by_offset = query.get("offset") is not None
+        offset = number(query, "offset", (page - 1) * size, 0)
+        books = self.ordered(self.filtered(query), sort, order)
+        out = dict({"items": [self.book_json(b) for b in books[offset:offset + size]], "total": len(books)},
+                   **self.links(CATALOG_BASE + "/books", query, page, size, offset, by_offset, len(books), linkable))
+        out["seriesSummary"] = None
+        if query.get("series") or query.get("seriesId"):
+            out["seriesSummary"] = {"total": len(books), "finished": sum(bucket(b["status"]) == "finished" for b in books),
+                                    "reading": sum(bucket(b["status"]) == "reading" for b in books)}
+        if query.get("author"):
+            found = query["author"] in self.authors
+            out["authorSummary"] = {
+                "id": self.authors.index(query["author"]) + 1, "name": query["author"], "description": None, "birthYear": None,
+                "deathYear": None, "hasPhoto": False, "photoUrl": None} if found else None
+        if query.get("buckets") in ("1", "true", True) and sort in ("title", "author"):
+            names = [b["title"] if sort == "title" else sort_name(b["authors"][0]) if b["authors"] else "" for b in books]
+            out["buckets"] = jump_buckets(names)
+        return out
+
+    def links(self, base, query, page, size, offset, by_offset, total, linkable=True):
+        def link(change):
+            params = {k: v for k, v in dict(query, **change).items() if v not in (None, "")}
+            return base + "?" + urlencode(params) if linkable else None
+        out = {"page": offset // size + 1, "size": size, "hasNext": offset + size < total, "hasPrevious": offset > 0}
+        if by_offset:
+            out["offset"] = offset
+        back = {"offset": max(0, offset - size)} if by_offset else {"page": page - 1}
+        ahead = {"offset": offset + size} if by_offset else {"page": page + 1}
+        out["nextUrl"] = link(ahead) if out["hasNext"] else None
+        out["previousUrl"] = link(back) if out["hasPrevious"] else None
+        return out
+
+    def root(self):
+        def entry(key, title, **target):
+            return dict({"id": key, "title": title, "section": key}, **target)
+        section = lambda key, title: entry(key, title, href="%s/sections/%s" % (CATALOG_BASE, key))
+        return [entry("continue-reading", "Continue reading", booksHref=CATALOG_BASE + "/books?sort=recently_read&readStatus=reading"),
+                entry("recent", "Recently added", booksHref=CATALOG_BASE + "/books?sort=recently_added"),
+                section("libraries", "Libraries"), section("collections", "Collections"), section("smart-scopes", "SmartScopes"),
+                section("authors", "Authors"), section("series", "Series"),
+                entry("all-books", "All Books", booksHref=CATALOG_BASE + "/books?sort=title")]
+
+    def preview_json(self, b):
+        item = self.book_json(b)
+        return {k: item[k] for k in ("id", "title", "hasCover", "thumbnailUrl", "seriesIndex", "progressPercentage", "readStatus",
+                                     "lastReadAt", "addedAt", "updatedAt")}
+
+    def shelf(self, section, entry_id, title, books, href, **extra):
+        newest = self.ordered(books, "recently_added", None)[:3]
+        return dict({"id": entry_id, "title": title, "section": section, "count": len(books),
+                     "booksHref": CATALOG_BASE + "/books?" + urlencode(href),
+                     "readingCount": sum(bucket(b["status"]) == "reading" for b in books),
+                     "previewBooks": [self.preview_json(b) for b in newest]}, **extra)
+
+    def section(self, section, query):
+        only(query, {"page", "offset", "size", "q", "sort", "filter"})
+        books = list(self.books.values())
+        if section == "libraries":
+            return {"section": section, "items": [self.shelf(section, "1", "Books", books, {"libraryId": 1, "sort": "title"})]}
+        if section == "collections":
+            return {"section": section, "items": [
+                self.shelf(section, str(i), name, [b for b in books if name in b["collections"]], {"collectionId": i, "sort": "title"})
+                for i, name in enumerate(self.collections, 1)]}
+        if section == "smart-scopes":
+            return {"section": section, "items": []}
+        if section not in ("authors", "series"):
+            raise BadRequest("Unknown catalog section")
+        items = []
+        for i, name in enumerate(self.authors if section == "authors" else self.series, 1):
+            mine = [b for b in books if (name in b["authors"] if section == "authors" else name == b["series"])]
+            states = [bucket(b["status"]) for b in mine]
+            extra = {"finishedCount": states.count("finished"), "letter": letter(sort_name(name) if section == "authors" else name)}
+            if section == "authors":
+                names = {b["series"] for b in mine if b["series"]}
+                extra.update(authorId=i, hasPhoto=False, photoUrl=None, seriesName=min(names) if names else None)
+                items.append(self.shelf(section, name, name, mine, {"author": name, "sort": "title"}, **extra))
+            else:
+                mine = self.ordered(mine, "series", None)
+                extra.update(seriesId=i, authorNames=list(dict.fromkeys(b["authors"][0] for b in mine if b["authors"]))[:2],
+                             memberStates=[bucket(b["status"]) for b in mine], expectedCount=None)
+                items.append(self.shelf(section, "series:%d" % i, name, mine, {"seriesId": i, "sort": "series"}, **extra))
+        q, wanted = (query.get("q") or "").strip(), choice(query, "filter", ("reading", "finished"))
+        if q:
+            items = [e for e in items if fold(q) in fold(e["title"])]
+        if wanted == "finished":
+            items = [e for e in items if e["finishedCount"] == e["count"] or (section == "authors" and e["finishedCount"])]
+        elif wanted == "reading":
+            items = [e for e in items if e["readingCount"] or (section == "series" and 0 < e["finishedCount"] < e["count"])]
+        sort = choice(query, "sort", ("name", "name_desc", "books"), "name")
+        by_name = lambda e: sort_name(e["title"]) if section == "authors" else fold(e["title"])
+        items.sort(key=by_name, reverse=sort == "name_desc")
+        if sort == "books":
+            items.sort(key=lambda e: -e["count"])
+        size, page = number(query, "size", 60, 1, 100), number(query, "page", 1)
+        offset = number(query, "offset", (page - 1) * size, 0)
+        out = dict({"section": section, "items": items[offset:offset + size], "total": len(items), "query": q or None, "sort": sort,
+                    "filter": wanted},
+                   **self.links("%s/sections/%s" % (CATALOG_BASE, section), query, page, size, offset,
+                                query.get("offset") is not None, len(items)))
+        if sort != "books":
+            out["buckets"] = jump_buckets([by_name(e) for e in items])
+        return out
+
+    def dashboard_section(self, kind):
+        books = list(self.books.values())
+        if kind == "random":
+            books = random.sample(books, min(12, len(books)))
+        elif kind == "recently-added":
+            books = self.ordered(books, "recently_added", None)
+        elif kind == "want-to-read":
+            books = self.ordered([b for b in books if b["status"] == "want_to_read"], "recently_updated", None)
+        elif kind == "up-next-in-series":
+            series = [self.ordered([b for b in books if b["series"] == name], "series", None) for name in self.series]
+            series = [members for members in series if any(bucket(b["status"]) != "unread" for b in members)]
+            books = [b for b in (next((b for b in members if bucket(b["status"]) == "unread"), None) for members in series) if b]
+        elif kind == "smart-scope":
+            books = []
+        else:
+            raise BadRequest("Unknown dashboard section")
+        return {"type": kind, "smartScopeId": None, "books": [self.book_json(b) for b in books[:12]]}
+
+    def dashboard(self, query):
+        only(query, {"section", "smartScopeId"})
+        books = list(self.books.values())
+        reading = [b for b in books if bucket(b["status"]) == "reading"]
+        out = {
+            "generatedAt": iso(time.time()), "username": "ann", "displayName": "Ann Reader", "totalBooks": len(books),
+            "browseCounts": {"inProgress": len(reading), "libraries": 1, "authors": len(self.authors), "series": len(self.series),
+                             "collections": len(self.collections), "smartScopes": 0},
+            "sections": self.root(),
+            "continueReading": [self.book_json(b) for b in self.ordered(reading, "recently_read", None)[:5]],
+            "discover": [] if query.get("section") else self.dashboard_section("random")["books"],
+            "readingGoal": {"goalBooks": None, "completedBooks": 0, "year": time.gmtime().tm_year},
+            "readingStreak": {"currentStreak": 0, "longestStreak": 0, "lastSevenDays": [False] * 7},
+            "highlightOfTheDay": None}
+        if query.get("section"):
+            out["section"] = self.dashboard_section(query["section"])
+        return out
+
+    def file_json(self, b, manifest=False):
+        folder = "Series/%s/%05.2f - " % (b["series"], float(b["index"])) if b["series"] else \
+            "Standalone/" + (b["authors"][0] + " - " if b["authors"] else "")
+        out = {"id": b["fileId"], "format": "epub", "sizeBytes": len(b["data"]), "fileHash": b["hash"], "downloadVariant": "original",
+               "contentVersion": iso(b["added"]), "downloadUrl": "%s/files/%d/download" % (CATALOG_BASE, b["fileId"]),
+               "devicePath": folder + re.sub(r'[\\/:*?"<>|]', "_", b["title"])[:200] + ".epub",
+               "sourceMediaOverlayAvailable": False, "narrationPlaybackAvailable": False}
+        if not manifest:
+            out.update(role="content", sourceSizeBytes=len(b["data"]), durationSeconds=None)
+        return out
 
     def book_json(self, b):
-        return {"id": b["id"], "title": b["title"], "authors": b["authors"], "files": [self.file_json(b)]}
+        url = "%s/books/%d" % (CATALOG_BASE, b["id"])
+        return {"id": b["id"], "title": b["title"], "authors": b["authors"],
+                "seriesId": self.series.index(b["series"]) + 1 if b["series"] else None, "seriesName": b["series"],
+                "seriesIndex": b["index"], "progressPercentage": b["percent"], "lastReadAt": b["read"] and iso(b["read"]),
+                "readStatus": b["status"], "formats": ["epub"], "hasCover": bool(b["cover"]),
+                "thumbnailUrl": url + "/thumbnail" if b["cover"] else None, "detailUrl": url,
+                "addedAt": iso(b["added"]), "updatedAt": iso(b["updated"])}
+
+    def manifest_json(self, b):
+        return {"id": b["id"], "title": b["title"], "authors": b["authors"], "seriesName": b["series"], "seriesIndex": b["index"],
+                "formats": ["epub"], "files": [self.file_json(b, manifest=True)]}
+
+    def detail_json(self, b):
+        related = lambda o: {k: v for k, v in self.book_json(o).items()
+                             if k in ("id", "title", "authors", "seriesIndex", "hasCover", "thumbnailUrl", "detailUrl", "updatedAt")}
+        books = self.ordered(self.books.values(), "series", None)
+        members = [o for o in books if b["series"] and o["series"] == b["series"]]
+        others = [o for o in books if o is not b]
+        shelves = [("series", "More in series", [o for o in others if o in members]),
+                   ("author", "Also by this author", [o for o in others if set(o["authors"]) & set(b["authors"])]),
+                   ("similar", "Similar books", [o for o in others if o not in members and not set(o["authors"]) & set(b["authors"])
+                                                 and set(o["genres"]) & set(b["genres"])])]
+        position = self.ko["progress"].get(b["hash"])
+        return dict(self.book_json(b), **{
+            "subtitle": None, "description": b["about"], "publisher": None, "publishedDate": None, "publishedYear": b["year"],
+            "language": b["language"], "isbn10": None, "isbn13": None, "libraryId": 1, "libraryName": "Books", "rating": b["rating"],
+            "pageCount": None, "collections": [{"id": i, "name": n} for i, n in enumerate(self.collections, 1) if n in b["collections"]],
+            "genres": b["genres"], "tags": [],
+            "progress": None if b["percent"] is None else {
+                "fileId": b["fileId"], "percentage": b["percent"], "koreaderProgress": position and position.get("progress"),
+                "updatedAt": iso(b["read"])},
+            "files": [self.file_json(b)],
+            "relatedSections": [{"id": key, "title": title, "books": [related(o) for o in shelf[:8]]}
+                                for key, title, shelf in shelves if shelf],
+            "seriesMembers": [{"id": o["id"], "title": o["title"], "seriesIndex": o["index"], "readStatus": o["status"]} for o in members]})
 
 
 STATE = State()
@@ -137,6 +540,12 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         query = {k: v[0] for k, v in parse_qs(url.query).items()}
         path = url.path
+        try:
+            self.route(path, query)
+        except BadRequest as e:
+            self.error(400, str(e))
+
+    def route(self, path, query):
         if path.startswith("/__mock/"):
             return self.control(path[8:], query)
         if not path.startswith("/api/v1/"):
@@ -144,10 +553,10 @@ class Handler(BaseHTTPRequestHandler):
         path = path[7:]
         if path == "/health":
             return self.send(200, {"status": "ok"})
+        body = self.body
         scheme = "ko" if path.startswith("/koreader/") else "key"
         if not self.authorized(scheme):
             return self.error(401, "Unauthorized")
-        body = self.body
         with STATE.lock:
             if scheme == "ko":
                 STATE.ko["last_headers"] = {k.lower(): v for k, v in self.headers.items() if k.lower() != "x-auth-key"}
@@ -173,6 +582,11 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             STATE.ko["inject"][m.group(1)] = body
             return self.send(200, {})
+        m = re.fullmatch(r"covers/(.+)", path)
+        if m and DEMO:
+            work = next((w for w in DEMO.BOOKS + DEMO.CANDIDATES if w["title"] == unquote(m.group(1)) and w["cover"]), None)
+            if work:
+                return self.send(200, raw=DEMO.cover_for(work), ctype="image/jpeg")
         if path == "state":
             ko = dict(STATE.ko)
             ko["requests"] = list(STATE.requests.values())
@@ -191,51 +605,74 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/book-requests/availability":
             out = []
             for item in body.get("items", []):
-                existing = next((r for r in STATE.requests.values()
-                                 if r["providerId"] == item.get("providerId") and r["status"] not in ("rejected", "cancelled")), None)
+                existing = self.active_request(item)
                 owned = next((b["id"] for b in STATE.books.values() if b["title"] == item.get("title")), None)
                 out.append({"ownedBookId": owned, "existingRequestId": existing and existing["id"],
                             "existingRequestStatus": existing and existing["status"], "alreadySubscribed": bool(existing)})
             return self.send(200, out)
         if path == "/book-requests/summary":
-            counts = {}
-            for r in STATE.requests.values():
-                counts[r["status"]] = counts.get(r["status"], 0) + 1
-            return self.send(200, counts)
+            statuses = [r["status"] for r in STATE.requests.values() if not r["dismissed"]]
+            active = sum(s in ACTIVE_REQUESTS for s in statuses)
+            return self.send(200, {"pending": statuses.count("pending"), "active": active, "mine": active,
+                                   "mineTotal": len(statuses), "allTotal": len(statuses)})
         if path == "/book-requests" and self.command == "POST":
             if not body.get("title") or not body.get("providerId"):
                 return self.error(400, "title and providerId are required")
-            rid = STATE.next_request
-            STATE.next_request += 1
-            now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
-            item = {"id": rid, "status": "pending", "title": body["title"], "authors": body.get("authors", []),
-                    "providerId": body["providerId"], "matchedBookId": None, "createdAt": now, "updatedAt": now,
-                    "dismissed": False}
-            STATE.requests[rid] = item
-            return self.send(201, {"request": item, "subscribed": True})
+            existing = self.active_request(body)
+            return self.send(201, {"request": self.request_json(existing or STATE.add_request(body)), "subscribed": bool(existing)})
         if path == "/book-requests":
-            limit = int(query.get("limit", 20))
-            items = [r for r in sorted(STATE.requests.values(), key=lambda r: -r["id"])
-                     if not r["dismissed"] and (not query.get("status") or r["status"] == query["status"])]
-            return self.send(200, {"items": items[:limit], "total": len(items)})
+            only(query, {"page", "limit", "status", "mediaKind", "sortBy", "sortDir", "includeDismissed", "q"})
+            limit, page = number(query, "limit", 20, 1, 100), number(query, "page", 1)
+            q = fold(query.get("q", "").strip())
+            items = [r for r in STATE.requests.values()
+                     if (query.get("includeDismissed") == "true" or not r["dismissed"])
+                     and query.get("status", r["status"]) == r["status"] and query.get("mediaKind", r["mediaKind"]) == r["mediaKind"]
+                     and any(q in fold(t) for t in [r["title"]] + r["authors"])]
+            field = choice(query, "sortBy", ("createdAt", "title", "status"), "createdAt")
+            items.sort(key=lambda r: (fold(r[field]), r["id"]), reverse=query.get("sortDir", "desc") == "desc")
+            start = (page - 1) * limit
+            return self.send(200, {"items": [self.request_json(r) for r in items[start:start + limit]], "total": len(items)})
         m = re.fullmatch(r"/book-requests/(\d+)(/cancel|/dismiss)?", path)
         if m and int(m.group(1)) in STATE.requests:
             item = STATE.requests[int(m.group(1))]
             if m.group(2) == "/cancel":
-                item["status"] = "cancelled"
+                item.update(status="cancelled", updatedAt=iso(time.time()))
             elif m.group(2) == "/dismiss":
                 item["dismissed"] = True
                 return self.send(204)
-            return self.send(200, item)
+            return self.send(200, self.request_json(item))
         return self.error(404, "Not Found")
+
+    def active_request(self, wanted):
+        """The live request for the same work, by provider id or by title and author."""
+        author = wanted.get("author") or (wanted.get("authors") or [None])[0]
+        for r in STATE.requests.values():
+            same_id = wanted.get("providerId") and r["providerId"] == wanted["providerId"]
+            same_work = fold(r["title"]) == fold(wanted.get("title")) and author in r["authors"]
+            if r["status"] in ACTIVE_REQUESTS and (same_id or same_work):
+                return r
+
+    def with_cover(self, item):
+        """Turns a mock cover path into a URL on this server."""
+        url = item.get("coverUrl")
+        return dict(item, coverUrl="http://%s%s" % (self.headers.get("Host"), url)) if url and url.startswith("/") else item
+
+    request_json = with_cover
 
     def search(self, query):
         if not query.get("title") and not query.get("author") and not query.get("isbn"):
             return self.error(400, "a title, author or ISBN is required")
-        events = ('event: provider-status\ndata: {"provider":"openlibrary","outcome":"ok"}\n\n'
-                  'data: {"provider":"openlibrary","providerId":"OL1","title":"%s","authors":["Some Author"]}\n\n'
-                  'data: {"provider":"openlibrary","providerId":"OL2","title":"%s II","authors":["Some Author"]}\n\n'
-                  % (query.get("title", "Untitled"), query.get("title", "Untitled")))
+        if DEMO:
+            words = fold(" ".join(query.get(k, "") for k in ("title", "author", "isbn"))).split()
+            found = [STATE.candidate(w) for w in DEMO.CANDIDATES + DEMO.BOOKS
+                     if all(word in fold(" ".join([w["title"], w.get("series") or ""] + w["authors"])) for word in words)]
+        else:
+            title = query.get("title", "Untitled")
+            found = [{"provider": "openlibrary", "providerId": "OL%d" % i, "title": t, "authors": ["Some Author"]}
+                     for i, t in enumerate((title, title + " II"), 1)]
+        found = found[:number(query, "resultsPerProvider", 20)]
+        events = 'event: provider-status\ndata: {"provider":"openlibrary","outcome":"ok"}\n\n'
+        events += "".join("data: %s\n\n" % json.dumps(self.with_cover(c)) for c in found)
         self.send(200, raw=events.encode(), ctype="text/event-stream")
 
     # ---- /api/v1/koreader routes (sync login) ----------------------------
@@ -245,27 +682,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"authorized": "OK", "username": KO_USER})
         if path == "/plugin/version":
             return self.send(200, {"pluginVersion": "2.6.3", "serverVersion": "3.13.0", "capabilities": CAPABILITIES})
-        if path == "/plugin/catalog/root":
-            return self.send(200, {"sections": ["recent", "all"]})
-        if path == "/plugin/catalog/dashboard":
-            return self.send(200, {"sections": [{"type": "recent", "books": [STATE.book_json(b) for b in STATE.books.values()]}]})
-        if path == "/plugin/catalog/books":
-            return self.send(200, {"items": [STATE.book_json(b) for b in STATE.books.values()], "total": len(STATE.books)})
-        if path == "/plugin/catalog/manifest":
-            return self.send(200, {"manifestVersion": "m1", "hasNext": False,
-                                   "items": [STATE.book_json(b) for b in STATE.books.values()]})
-        m = re.fullmatch(r"/plugin/catalog/books/(\d+)(/thumbnail|/read-status|/rating)?", path)
-        if m and int(m.group(1)) in STATE.books:
-            book = STATE.books[int(m.group(1))]
-            if m.group(2) == "/thumbnail":
-                png = b"\x89PNG\r\n\x1a\n" + book["hash"].encode()
-                etag = '"t%d"' % book["id"]
-                if self.headers.get("If-None-Match") == etag:
-                    return self.send(304, headers={"ETag": etag})
-                return self.send(200, raw=png, ctype="image/png", headers={"ETag": etag})
-            if m.group(2):
-                return self.send(200, {"ok": True})
-            return self.send(200, STATE.book_json(book))
+        if path.startswith("/plugin/catalog/") and not path.startswith("/plugin/catalog/files/"):
+            return self.catalog(path[15:], query, body)
         m = re.fullmatch(r"/plugin/catalog/files/(\d+)/download", path)
         if m:
             book = next((b for b in STATE.books.values() if b["fileId"] == int(m.group(1))), None)
@@ -279,7 +697,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/plugin/progress":
             results, unmatched = [], []
             for item in body.get("items", []):
-                if STATE.book_by_hash(item["hash"]):
+                book = STATE.book_by_hash(item["hash"])
+                if book:
+                    STATE.move(book, item["percentage"])
                     ko["progress"][item["hash"]] = dict(item, device=body.get("deviceModel"), device_id=body.get("deviceId"))
                     results.append({"hash": item["hash"], "accepted": True})
                 else:
@@ -304,17 +724,99 @@ class Handler(BaseHTTPRequestHandler):
                 results.append({"hash": entry["hash"], "watermark": max(e["startTime"] for e in entry["events"])})
             return self.send(200, {"results": results, "unmatched": unmatched})
         if path == "/plugin/book-states":
-            ko["states"].extend(body.get("books", []))
-            return self.send(200, {"results": [], "unmatched": []})
+            books = body.get("books", [])
+            ko["states"].extend(books)
+            return self.send(200, {"results": [self.book_state(c) for c in books if STATE.book_by_hash(c["hash"])],
+                                   "unmatched": [c["hash"] for c in books if not STATE.book_by_hash(c["hash"])]})
         if path == "/plugin/sweeps":
             ko["sweeps"].append(body)
             return self.send(200, {"ok": True})
         return self.error(404, "Not Found")
 
+    def catalog(self, path, query, body):
+        if path == "/root":
+            return self.send(200, {"sections": STATE.root()})
+        if path == "/dashboard":
+            return self.send(200, STATE.dashboard(query))
+        if path == "/dashboard/discover":
+            return self.send(200, {"discover": STATE.dashboard_section("random")["books"]})
+        m = re.fullmatch(r"/dashboard/sections/([a-z-]+)", path)
+        if m:
+            return self.send(200, {"section": STATE.dashboard_section(m.group(1))})
+        m = re.fullmatch(r"/sections/([a-z-]+)", path)
+        if m:
+            return self.send(200, STATE.section(m.group(1), query))
+        if path == "/books":
+            only(query, BOOK_PARAMS)
+            return self.send(200, STATE.page(query))
+        if path == "/books/query" and self.command == "POST":
+            only(body, BOOK_PARAMS | {"excludeIds"})
+            return self.send(200, STATE.page(body, linkable=not body.get("excludeIds")))
+        if path == "/manifest":
+            only(query, FILTERS | {"cursor", "size", "deviceId", "variant"})
+            size = number(query, "size", 100, 1, 200)
+            books = [b for b in STATE.filtered(query) if b["id"] > number(query, "cursor", 0, 0)]
+            more = len(books) > size
+            return self.send(200, {"items": [STATE.manifest_json(b) for b in books[:size]], "hasNext": more,
+                                   "nextCursor": str(books[size - 1]["id"]) if more else None, "manifestVersion": "m1",
+                                   "restartRequired": False})
+        m = re.fullmatch(r"/books/(\d+)(/thumbnail|/read-status|/rating)?", path)
+        book = m and STATE.books.get(int(m.group(1)))
+        if not book:
+            return self.error(404, "Not Found")
+        if m.group(2) == "/thumbnail":
+            return self.thumbnail(book)
+        if m.group(2) == "/read-status":
+            book.update(status=choice(body, "status", READ_STATUSES, ""), updated=time.time())
+            return self.send(200, {"readStatus": book["status"]})
+        if m.group(2) == "/rating":
+            book.update(rating=number(body, "rating", None, 0, 5), updated=time.time())
+            return self.send(200, {"rating": book["rating"]})
+        return self.send(200, STATE.detail_json(book))
+
+    def thumbnail(self, book):
+        if not book["cover"]:
+            return self.error(404, "No thumbnail")
+        if DEMO:
+            data, ctype = DEMO.cover_for(book["spec"]), "image/jpeg"
+        else:
+            data, ctype = b"\x89PNG\r\n\x1a\n" + book["hash"].encode(), "image/png"
+        headers = {"ETag": '"%s"' % hashlib.md5(data).hexdigest(), "Cache-Control": "no-cache"}
+        if self.headers.get("If-None-Match") == headers["ETag"]:
+            return self.send(304, headers=headers)
+        return self.send(200, raw=data, ctype=ctype, headers=headers)
+
+    def book_state(self, change):
+        """Applies one device status, rating and review; answers with what the server now holds."""
+        book = STATE.book_by_hash(change["hash"])
+        status_applied = bool(change.get("status"))
+        rating_applied = "rating" in change or bool(change.get("ratingCleared"))
+        review_applied = "reviewNote" in change or bool(change.get("reviewCleared"))
+        if status_applied:
+            book["status"] = FROM_DEVICE[change["status"]]
+        if rating_applied:
+            book["rating"] = change.get("rating")
+        if review_applied:
+            book["review"] = change.get("reviewNote")
+        if status_applied or rating_applied or review_applied:
+            book["updated"] = time.time()
+        updated = iso(book["updated"])
+        has = {k: book[k] is not None for k in ("status", "rating", "review")}
+        return {"hash": change["hash"], "statusApplied": status_applied, "statusSet": has["status"],
+                "status": TO_DEVICE.get(book["status"], "reading") if has["status"] else None,
+                "statusUpdatedAt": updated if has["status"] else None,
+                "ratingApplied": rating_applied, "rating": book["rating"], "ratingSet": has["rating"],
+                "ratingUpdatedAt": updated if has["rating"] else None,
+                "reviewApplied": review_applied, "reviewNote": book["review"], "reviewNoteSet": has["review"],
+                "reviewUpdatedAt": updated if has["review"] else None}
+
     def kosync(self, path, body):
         ko = STATE.ko
         if self.command == "PUT":
             ko["progress"][body["document"]] = body
+            book = STATE.book_by_hash(body["document"])
+            if book:
+                STATE.move(book, body["percentage"])
             return self.send(200, {"document": body["document"], "timestamp": body.get("timestamp")})
         entry = ko["progress"].get(path.rsplit("/", 1)[-1])
         if not entry:
@@ -358,7 +860,16 @@ def serve(port=0):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--demo", action="store_true", help="serve about 30 public-domain books with covers (needs Pillow)")
     args = ap.parse_args()
+    if args.demo:
+        sys.dont_write_bytecode = True
+        try:
+            import demo
+        except ImportError as e:
+            sys.exit("--demo needs Pillow to draw its covers: pip install Pillow (%s)" % e)
+        DEMO = demo
+        STATE = State()
     srv = serve(args.port)
     print(srv.server_address[1], flush=True)
     srv.serve_forever()
