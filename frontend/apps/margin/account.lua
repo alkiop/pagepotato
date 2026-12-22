@@ -269,7 +269,7 @@ local function finish(service, creds, opts)
     end
     name = name or username or config:credentials().ko_user
     local changed = Account.remember(service, name)
-    if check.key then service.requests:setRights(check.key) else service.store:ns("requests").rights = nil end
+    if check.key then service.requests:setRights(check.key) else service.store:replace("requests", {}) end
     service.store:save()
     return { name = name, username = username, changed = changed, no_key = not check.key or nil }
 end
