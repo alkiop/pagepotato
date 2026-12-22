@@ -72,6 +72,20 @@ describe("Margin BookOrbit catalogue", function()
         assert.are.equal("reader", req.headers["x-auth-user"])
     end)
 
+    it("reads genres with the API key, page after page", function()
+        fake:on("GET", "/api/v1/genres", function(req)
+            return { status = 200, body = { items = { { id = 7 + req.query.page, name = "G", bookCount = 1 } }, total = 2 } }
+        end)
+        fake:on("POST", "/api/v1/genres/8/books/query", function()
+            return { status = 200, body = { items = { { id = 3 }, { id = 1 } }, total = 2 } }
+        end)
+        local genres = assert(svc.catalog:genres())
+        assert.are.same({ 7, 8 }, { genres[1].id, genres[2].id })
+        assert.is_not_nil(fake:last().headers.authorization)
+        assert.are.same({ 3, 1 }, assert(svc.catalog:genreBooks(8)))
+        assert.are.equal(1, fake:count("POST", "/api/v1/genres/8/books/query"))
+    end)
+
     it("sends excludeIds lists as POST books/query", function()
         fake:on("POST", "/api/v1/koreader/plugin/catalog/books/query", function(req)
             return { status = 200, body = { items = {}, total = 0, echo = req.body } }
@@ -227,7 +241,8 @@ describe("Margin BookOrbit delivery", function()
             return { status = 200, body = { id = 6, title = "T", authors = {}, files = {
                 { id = 13, format = "m4b", role = "content", durationSeconds = 100, sizeBytes = 5 },
                 { id = 14, format = "pdf", role = "content", sizeBytes = 5 },
-                { id = 12, format = "epub", role = "content", sizeBytes = #data, downloadVariant = "original" },
+                { id = 11, format = "epub", role = "content", sizeBytes = 5 },
+                { id = 12, format = "epub", role = "primary", sizeBytes = #data, downloadVariant = "original" },
             } } }
         end)
         local result = assert(svc.delivery:downloadBook(6))

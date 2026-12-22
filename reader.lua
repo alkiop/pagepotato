@@ -196,9 +196,9 @@ if Device:hasColorScreen() and not G_reader_settings:has("color_rendering") then
     -- enable it to prevent further display of this message
     G_reader_settings:makeTrue("color_rendering")
     local InfoMessage = require("ui/widget/infomessage")
-    UIManager:show(InfoMessage:new{
+    if not require("apps/margin/hooks").active() then UIManager:show(InfoMessage:new{
         text = _("Documents will be rendered in color on this device.\nIf your device is grayscale, you can disable color rendering in the screen sub-menu for reduced memory usage."),
-    })
+    }) end
 end
 
 -- Conversely, if color is enabled on a Grayscale screen (e.g., after importing settings from a color device), warn that it'll break stuff and adversely affect performance.
@@ -248,6 +248,9 @@ elseif file then
 elseif directory then
     local FileManager = require("apps/filemanager/filemanager")
     FileManager:showFiles(directory)
+    exit_code = UIManager:run()
+elseif require("apps/margin/hooks").active() then
+    require("apps/margin/app"):start()
     exit_code = UIManager:run()
 else
     -- Get which file to start with

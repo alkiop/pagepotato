@@ -32,6 +32,10 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.is_false(result.ok)
         assert.are.equal("auth", result.key_error.kind)
         assert.is_not_nil(result.koreader)
+        svc:setCredentials({ api_key = "bok_" .. ("r"):rep(49) })
+        assert.are.equal("API_KEY_READ_ONLY", svc.auth:validateAll().key_error.code)
+        svc:setCredentials({ api_key = "bok_" .. ("n"):rep(49) })
+        assert.are.equal("forbidden", svc.auth:validateAll().key_error.kind)
     end)
 
     it("lists the catalogue, downloads a book and verifies its hash", function()
@@ -96,12 +100,15 @@ describe("Margin BookOrbit service against the mock server", function()
         local result = assert(svc.requests:search({ title = "Mock Book Two" }))
         assert.are.equal(2, #result.candidates)
         assert.is_true(result.complete)
+        assert.are.equal(0, #result.providers)
+        server.control("POST", "failing", { providers = { "google" } })
+        assert.are.equal("failed", assert(svc.requests:search({ title = "Mock Book Two" })).providers[1].outcome)
         local filed = assert(svc.requests:submit(result.candidates[1]))
-        assert.are.equal("pending", filed.request.margin_state)
+        assert.are.equal("pending", filed.request.status)
         assert.are.equal(1, #assert(svc.requests:poll()).items)
 
         server.control("POST", "requests/" .. filed.request.id, { status = "approved" })
-        assert.are.equal("approved", assert(svc.requests:get(filed.request.id)).margin_state)
+        assert.are.equal("approved", assert(svc.requests:get(filed.request.id)).status)
 
         server.control("POST", "requests/" .. filed.request.id, { status = "available", matchedBookId = 2 })
         local polled = assert(svc.requests:pollAndDeliver())
@@ -109,6 +116,114 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.is_not_nil(polled.downloads[1].result)
         assert.are.equal(2, svc.delivery:byBook(2).book_id)
         assert.are.equal(0, #assert(svc.requests:poll()).fulfilled)
+    end)
+
+    it("gives up on a delivered book that isn't in this reader's library", function()
+        assert(svc.requests:poll())
+        local id = assert(svc.requests:submit({ provider = "openLibrary", providerId = "OL9", title = "Hidden" })).request.id
+        server.control("POST", "requests/" .. id, { status = "available", matchedBookId = 999 })
+        assert.are.equal("not_found", assert(svc.requests:pollAndDeliver()).downloads[1].error.kind)
+        assert.are.equal(0, #assert(svc.requests:pollAndDeliver()).downloads)
+    end)
+
+    it("joins another reader's request, and leaves it without cancelling it for them", function()
+        local wanted = { provider = "openLibrary", providerId = "OL1", title = "Shared", authors = { "Ann Author" } }
+        local bob = Build.service({ transport = Transport.new(), server = server.url })
+        bob:setCredentials({ api_key = "bok_" .. ("b"):rep(49) })
+        local id = assert(bob.requests:submit(wanted)).request.id
+        assert.is_false(assert(svc.requests:candidateAvailability(wanted)).alreadySubscribed)
+        assert.is_true(assert(svc.requests:submit(wanted)).subscribed)
+        assert.are.equal(1, #assert(svc.requests:list()).items)
+
+        assert(svc.requests:cancel(id))
+        assert.are.equal(0, #assert(svc.requests:list()).items)
+        assert.are.equal("pending", assert(bob.requests:get(id)).status)
+
+        server.control("POST", "requests/" .. id, { status = "downloading" })
+        assert.are.equal("cancelled", assert(bob.requests:cancel(id)).status)
+    end)
+
+    local function as(letter)
+        local other = Build.service({ transport = Transport.new(), server = server.url })
+        other:setCredentials({ api_key = "bok_" .. letter:rep(49) })
+        other.requests:setRights(assert(other.auth:validateKey()))
+        return other.requests
+    end
+    local emma = { provider = "openLibrary", providerId = "OL1", title = "Emma", authors = { "Jane Austen" } }
+
+    it("approves, declines, and finds a request someone else handled", function()
+        local item = assert(svc.requests:submit(emma)).request
+        local refused = assert(svc.requests:submit({ provider = "openLibrary", providerId = "OL2", title = "Persuasion", authors = { "Jane Austen" } })).request
+        local cam = as("p")
+        local queue = assert(cam:queue())
+        assert.are.equal(2, #queue)
+        assert.are.equal("approve", cam:task(queue[1]))
+        local libraries, has_default = cam:libraries()
+        assert.is_true(has_default)
+        assert.are.same({ id = 1, name = "Books" }, libraries[1])
+        assert.are.equal("Children", assert(cam:approve(item, 2)).targetLibraryName)
+        local _, err = cam:approve(item, 2)
+        assert.is_true(cam.moved(err))
+        assert(cam:decline(refused, "We have it on paper."))
+        assert.truthy(select(2, svc.requests.describe(assert(svc.requests:get(refused.id)))):find("We have it on paper.", 1, true))
+        assert.are.equal("choose", cam:task(assert(cam:queue())[1]))
+
+        server.control("POST", "libraries", { names = { "Books" }, default = require("cjson").null })
+        libraries, has_default = cam:libraries()
+        assert.is_false(has_default)
+        assert.are.equal(1, #libraries)
+    end)
+
+    it("lists copies, survives a refused one, gets another, and sends back a wrong book", function()
+        local item = assert(svc.requests:submit(emma)).request
+        local cam = as("p")
+        item = assert(cam:approve(item, 1))
+        local found = assert(cam:copies(item))
+        assert.are.equal(8, #found.releases)
+        assert.is_false(found.indexers[2].ok)
+        local paid = found.releases[2]
+        local _, err = cam:choose(item, paid)
+        assert.are.equal("GRAB_VIP_REQUIRED", err.code)
+        item = assert(cam:queue())[1]
+        found = assert(cam:copies(item))
+        assert.is_true(found.releases[2].tried)
+        assert.is_nil(found.releases[1].tried)
+
+        -- Another title is another list; copies from the first are gone.
+        local first = found.releases[1]
+        assert.truthy(assert(cam:copies(item, "The Watsons")).releases[1].title:find("The Watsons", 1, true))
+        _, err = cam:choose(item, first)
+        assert.are.equal("GRAB_RELEASE_REFUSED", err.code)
+        found = assert(cam:copies(item))
+        item = assert(cam:choose(item, found.releases[1]))
+        assert.are.equal("grabbed", item.status)
+        assert.are.equal(0, #assert(cam:queue()))
+        _, err = cam:choose(item, found.releases[1])
+        assert.is_true(cam.moved(err))
+
+        server.control("POST", "requests/" .. item.id, { status = "needs_review" })
+        assert.are.equal("mismatch", assert(cam:review(item)).verification.rows[1].verdict)
+        assert.are.equal("choose", cam:task(assert(cam:discard(item))))
+        server.control("POST", "requests/" .. item.id, { status = "needs_review" })
+        assert.are.equal("available", assert(cam:keep(item)).status)
+    end)
+
+    it("files a request to choose a copy for, only with that right and at most ten", function()
+        local dee = as("s")
+        local item = assert(dee:submit(emma, { choose_for = 1 })).request
+        assert.are.equal("approved", item.status)
+        assert.are.equal("choose", dee:task(item))
+        assert.are.equal("grabbed", assert(dee:choose(item, assert(dee:copies(item)).releases[1])).status)
+        for i = 2, 10 do assert(dee:submit({ provider = "openLibrary", providerId = "OLX" .. i, title = "Book " .. i, authors = { "A" } }, { choose_for = 1 })) end
+        local _, err = dee:submit({ provider = "openLibrary", providerId = "OLX11", title = "Book 11", authors = { "A" } }, { choose_for = 1 })
+        assert.are.equal("SUBMIT_SELF_SERVE_LIMIT", err.code)
+        assert.is_true(dee:rights().choose)
+
+        server.control("POST", "permissions", { user = 4, permissions = { "book_request_access" } })
+        _, err = dee:submit({ provider = "openLibrary", providerId = "OLX12", title = "Book 12", authors = { "A" } }, { choose_for = 1, queue_if_offline = false })
+        assert.are.equal("RIGHT_WITHDRAWN", err.code)
+        assert.is_false(dee:rights().choose)
+        assert.is_nil(dee:task(item))
     end)
 
     it("never sends both credentials on one request", function()

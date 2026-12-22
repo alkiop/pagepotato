@@ -1,6 +1,6 @@
-# System access on the Boox Go Color 7 (Gen II): M0 feasibility
+# System access on the Boox Go Color 7 (Gen II)
 
-Status: **M0 desk research.** Nothing here has run on the device yet. Every conclusion is labelled:
+Status: **Plan A is built and tested on an Android 13 emulator (§0). Nothing has run on a Boox yet.** Sections 1–9 are the M0 desk research it is based on, with every conclusion labelled:
 
 - **Confirmed (code):** read directly from this repo or the launcher submodule.
 - **Expected (AOSP):** follows from Android 13 framework behaviour; should hold unless Boox changed it.
@@ -10,9 +10,45 @@ Section 9 is a single on-device test script that resolves every "Unknown".
 
 ---
 
+## 0. What is built
+
+The UI calls `frontend/apps/margin/system.lua`. On Android that goes through one JNI method, `MainActivity.systemCall`, to `org.margin.system.SystemBridge` in `alkiop/pagepotato-launcher`. On a desktop it is an in-memory fake.
+
+| Area | How | Limits |
+| --- | --- | --- |
+| Wi-Fi | Plan A: `targetSdk 28` (`compileSdk` still 30) and the legacy `WifiManager` calls | Lists and forgets only networks Potato added. `connect()` returning true means Android accepted the network: a wrong password shows up only as "never connects". WEP and user-name (EAP) networks are refused with a message. There is no fallback to Android's Wi-Fi panel. |
+| Secrets | AES-256-GCM, key in the Android Keystore, ciphertext in app-private preferences (`margin_secrets`) | Uninstalling Potato deletes them. |
+| Home app | `HOME` + `DEFAULT` filter; `RoleManager` dialog, else Android's home settings page | Pressing Home while Potato runs broadcasts `HomePressed` in Lua: Android resumes the app right after, and `device.lua` asks then. KOReader's own event channel drops codes that koreader-base doesn't know. |
+| Permissions | all-files access, `WRITE_SETTINGS`, location, install: check and open the right system screen | After two refusals Android stops showing the location dialog, so Potato's own page in Android settings opens instead. |
+| Sleep timeout | Writes `SCREEN_OFF_TIMEOUT` directly | Unlike KOReader's `Timeout.kt`, it stays when the app is left. |
+| APK install | KOReader's `ApkUpdater` and FileProvider | Android always asks for confirmation. |
+
+**Living next to stock KOReader:** the application ID is `xyz.thakore.potato`, the FileProvider authority derives from it, and data lives in `/sdcard/potato`. The Kotlin/JNI namespace stays `org.koreader.launcher`, which is internal.
+
+**Changes to upstream launcher files:** `app/build.gradle` (application ID), `build.gradle` (`targetSdk`), `AndroidManifest.xml` (permissions, icon, HOME filter), `MainActivity.kt` (`systemCall`, `onNewIntent` notes a Home press, and the all-files check now looks at the Android version only, because KOReader's check also needed `targetSdk` 30), `LuaInterface.kt`, `ApkUpdater.kt` (install a given path), the splash icon.
+
+### Emulator results
+
+Android 13 (AOSP, API 33), `tools/margin/android-smoke.sh`:
+
+| Works | Detail |
+| --- | --- |
+| Wi-Fi, Plan A | On, off, scan, connect, save and forget all work with `targetSdk` 28. Networks saved outside Potato can be used, not changed or forgotten. |
+| Secrets | Round trip, survive a reboot, never on disk in plain text. |
+| Sleep timeout, permissions, settings screens, install dialog | As described above. |
+| Home app | Android's own "Set Potato as your default home app?" dialog; Potato starts by itself after a reboot. |
+
+The first Home press after becoming the home app makes Android start a second instance, in a home task. Potato closes the old one and restarts its process; `stateNotNeeded` in the manifest makes Android bring the screen back.
+
+### Still unverified on Boox
+
+Everything in §9, above all: whether Onyx's Wi-Fi service honours `targetSdk 28` (A1–A4), whether its Home button and boot use the default home app (H1–H3), and whether its power manager respects the timeout (S1). If A1 fails, stop and choose between Plan B and Plan C; the app reports the refusal, it does not work around it.
+
+---
+
 ## 1. The launcher today
 
-Source: `platform/android/luajit-launcher` at `e1ae6a9` (the submodule pinned by this fork).
+Upstream state at `e1ae6a9`, before the changes in §0.
 
 | Item | Value | Where |
 | --- | --- | --- |
@@ -56,7 +92,7 @@ The framework rule on Android 10–14 (`WifiServiceImpl`, **Expected (AOSP)**): 
 
 ### Plan B: device owner
 
-Set once via `adb shell dpm set-device-owner xyz.thakore.margin/org.margin.system.AdminReceiver`. Requires a `DeviceAdminReceiver` and **no accounts** on the device (a Google account added for Play blocks it; the Onyx cloud account is app-level and probably doesn't count, **Unknown (Boox)**).
+Set once via `adb shell dpm set-device-owner xyz.thakore.potato/org.margin.system.AdminReceiver`. Requires a `DeviceAdminReceiver` and **no accounts** on the device (a Google account added for Play blocks it; the Onyx cloud account is app-level and probably doesn't count, **Unknown (Boox)**).
 
 **What it gives (Expected (AOSP)):** all Wi-Fi calls at any `targetSdk` (DO is exempt), including editing networks Margin didn't create. Also:
 - **Lock-task (kiosk) mode:** `setLockTaskPackages` + `startLockTask()` hides the status bar and notification shade and disables Home/Recents for other apps. The only way to fully block the shade (§6).
@@ -134,7 +170,7 @@ Plan: run tests Z1–Z4 in §9. If none gives a writable hook, CLAUDE.md says do
 
 1. `RoleManager.createRequestRoleIntent(RoleManager.ROLE_HOME)` (API 29+): the system's own "set as default home app" dialog, in-app. **Unknown (Boox):** whether Onyx kept the role UI.
 2. `Settings.ACTION_HOME_SETTINGS` deep link. **Unknown (Boox):** often hidden in Boox Settings.
-3. adb, once: `adb shell cmd package set-home-activity xyz.thakore.margin/org.koreader.launcher.MainActivity`.
+3. adb, once: `adb shell cmd package set-home-activity xyz.thakore.potato/org.koreader.launcher.MainActivity`.
 4. Plan B: `addPersistentPreferredActivity`, which forces it.
 
 **Unknown (Boox), the big one:** whether Boox's physical/navball "Home" action launches the *default* home activity or hard-codes Onyx's launcher (`com.onyx` package). Reports from other Boox models conflict, so test H1–H3.

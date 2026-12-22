@@ -179,6 +179,9 @@ function Device:init()
                 if not android.prop.brokenLifecycle then
                     UIManager:broadcastEvent(Event:new("Resume"))
                 end
+                if require("apps/margin/system").takeHomePress() then
+                    UIManager:broadcastEvent(Event:new("HomePressed"))
+                end
                 if external.when_back_callback then
                     external.when_back_callback()
                     external.when_back_callback = nil

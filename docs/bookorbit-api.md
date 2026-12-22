@@ -1,6 +1,17 @@
 # BookOrbit API, as Margin will use it
 
-Status: **M1 revision**, still written without access to a running server: everything comes from reading source code (BookOrbit 3.13.x) and is exercised only against Margin's mock server (`tools/margin/mock-bookorbit/`). Items marked **[CHECKED]** were settled from source in M1; the remaining **[VERIFY]** items depend on how the real server is configured and are covered by `docs/m1-device-test.md`.
+Status: **checked against a running BookOrbit v3.13.0** on 2026-12-22 (built from the public source at tag `v3.13.0`, local throwaway database, 32 demo books). Every route Potato's service modules call was exercised by those modules and answered as described, except where a line says otherwise. Items marked **[CHECKED]** were settled from source in M1. The owner's own server was not contacted.
+
+What the live run corrected:
+
+- `files[].role` is `primary` for the main file and `content` only for a book's other formats. Potato accepted only `content`, so **every download would have failed** on a real server. Fixed in `delivery.lua`; the mock now sends `primary`.
+- KOReader-surface `POST` routes answer `201`, not `200` (the client accepts any 2xx).
+- `GET /koreader/plugin/version` answers `pluginVersion: "unknown"` for Potato's version string, and `serverVersion` has a leading `v`. The capability list is unaffected.
+- `POST /book-requests/:id/dismiss` answers the updated request, not `204`.
+- `match-check` matches are `{hash, bookId, bookFileId}`; `positionCompatible` was not sent for ordinary EPUBs.
+- `summary.mine` counts the caller's running requests; `mineTotal` counts all that aren't hidden.
+
+Not exercised live: results from real metadata sites (the test server had no internet), applying a highlight made on the web, the `Retry-After` path.
 
 ## Sources
 
@@ -37,14 +48,14 @@ Setup validates both: `GET /api/v1/auth/me` with the key (shows the user's name)
 
 **Option A (recommended): the API key provisions the KOReader credential.**
 
-`POST/PATCH/GET /api/v1/koreader/credentials` are ordinary authenticated routes guarded by `@RequirePermission(koreader_sync)`. `koreader_sync` is in `API_KEY_GRANTABLE_PERMISSIONS`, and these routes are not on the list of routes that refuse API keys (only `auth`, `user`, `api-key`, `jobs`, `ai*`, `achievement`, `book-generation` and `story-edits` controllers carry `@ApiKeyForbidden`). So at setup Margin can:
+`POST/PATCH/GET /api/v1/koreader/credentials` are ordinary authenticated routes guarded by `@RequirePermission(koreader_sync)`. `koreader_sync` is in `API_KEY_GRANTABLE_PERMISSIONS`, and these routes are not on the list of routes that refuse API keys (only single routes and controllers marked `@InteractiveOnly()` or `@RequireAppAttest()` do; see §3.10). So at setup Margin can:
 
 1. Take server URL + API key. Call `GET /api/v1/auth/me` and show `name`.
 2. `GET /api/v1/koreader/credentials`. If it returns 404 or empty, `POST /api/v1/koreader/credentials {username, password}` with a random 32-char password. Margin keeps the password in Android Keystore-backed storage and sends `md5(password)` as `x-auth-key`.
 
 Catch: **each user has at most one KOReader credential** (`createCredentials` throws `409 KOReader credentials already exist`). If Prannoy already uses KOReader sync credentials on another device, Margin must either (a) ask for that existing username and password once, or (b) `PATCH` a new password, which **logs out every other KOReader device**. The setup wizard needs to ask which.
 
-API key scope needed for Option A: **Read and write** access, plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[CHECKED: the catalogue file download is under the KOReader guard (sync login), so the API key's `download` permission does not matter there; the KOReader user's own permissions do]**.
+API key scope needed for Option A: **Read and write** access (`access: "write"`), plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[CHECKED: the catalogue file download is under the KOReader guard (sync login), so the API key's `download` permission does not matter there; the KOReader user's own permissions do]**.
 
 **Option B:** ask for both credentials in setup (API key, then KOReader username and password). Simpler server-side, worse first-run experience.
 
@@ -105,11 +116,13 @@ All KO auth, under `/koreader/plugin/catalog`. Responses carry `Cache-Control: p
 | Method + path | Notes |
 | --- | --- |
 | `GET /root` | Top-level entries (`KoreaderCatalogEntry[]`): libraries, collections, smart-scopes, authors, series, search, recent, all-books, continue-reading |
-| `GET /dashboard` | Home data: continue reading, recently added, counts, optional sections (`no-store` for `/dashboard/discover` and `/dashboard/sections/:type`) |
+| `GET /dashboard` | Home and Goals data in one answer, see §3.10. `?section=` swaps the `discover` list for one named section |
+| `GET /dashboard/discover` | `{discover: [...]}`: up to 12 random library books, new on every call (`no-store`) |
+| `GET /dashboard/sections/:type` | `{section: {type, smartScopeId, books[]}}` for `random`, `recently-added`, `want-to-read`, `up-next-in-series`, `smart-scope` (`no-store`) |
 | `GET /sections/:section` | Paged list of entries for a section (`page`, `offset`, `size`, `q`, `sort=name|name_desc|books`, `filter=reading|finished`) |
 | `GET /books` | Paged books (`KoreaderCatalogPage<KoreaderCatalogBookListItem>`). Query: `page`, `offset`, `size` (default 20), `sort=title|author|published|recently_added|recently_updated|recently_read|series`, `order=asc|desc`, `q`, `readStatus=unread|reading|finished`, `format`, `ids[]`, `libraryId`, `collectionId`, `smartScopeId`, `author`, `series`, `seriesId`, `buckets` |
 | `POST /books/query` | Same as `GET /books` with `excludeIds[]` in the body (`no-store`). Capability `catalogBooksQuery`. |
-| `GET /books/:bookId?deviceId=&variant=` | `KoreaderCatalogBookDetail`: description, series, collections, `progress {fileId, percentage, koreaderProgress, updatedAt}`, `files[] {id, format, sizeBytes, downloadUrl, devicePath, fileHash, downloadVariant}`, related sections |
+| `GET /books/:bookId?deviceId=&variant=` | `KoreaderCatalogBookDetail`: description, series, collections, `progress {fileId, percentage, koreaderProgress, updatedAt}`, `files[] {id, format, role (primary or content), sizeBytes, sourceSizeBytes, durationSeconds, downloadUrl, devicePath, fileHash, contentVersion, downloadVariant}`, `genres[]`, `seriesMembers[]`, related sections |
 | `GET /books/:bookId/thumbnail` | Cover image; supports `If-None-Match` and returns `ETag` |
 | `GET /authors/:authorId/photo` | Same, for author photos |
 | `PUT /books/:bookId/read-status` | `{status: unread|want_to_read|reading|on_hold|read|abandoned}` → `{readStatus}` ("mark finished" = `read`) |
@@ -196,15 +209,15 @@ Conflicts use calendar dates; a same-day tie keeps the server's value.
 
 ### 3.8 Requests
 
-All Key auth. Controller `book-requests` requires permission `book_request_access`. **Out of scope by policy:** everything under `/admin/book-requests` and `/book-request-fulfilment` (release search, indexers, grabbing). Margin only files requests and shows their status; fulfilment is configured server-side.
+All Key auth. Controller `book-requests` requires permission `book_request_access`. Someone with more rights also uses `/admin/book-requests` or `/book-request-fulfilment`, below. The server's own set-up (sources, download clients, automatic rules: everything under `manage_app_settings`) is out of scope by policy.
 
 **Search (step 1: find a book to request):**
 
-`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex, genres[], coverUrl, sourceUrl`. **[CHECKED: `metadata-fetch.controller.ts` puts no `@RequirePermission` on `stream` and `providers` (only `providers/runtime` has one), so any authenticated key works; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
+`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex (text, like "2" or "1.5"), genres[], coverUrl, sourceUrl`. A title search doesn't match author names; `author` alone is a search of its own. **[CHECKED: `metadata-fetch.controller.ts` puts no `@RequirePermission` on `stream` and `providers` (only `providers/runtime` has one), so any authenticated key works; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
 
 **Check availability before offering "Request":**
 
-`POST /book-requests/availability` with `{items: [{title, author?, isbn13?, mediaKind, providerKey?, providerId?}]}` → per item `{ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. If `ownedBookId` is set, show "In your library" instead of "Request".
+`POST /book-requests/availability` with `{items: [{title, author?, isbn13?, mediaKind, providerKey?, providerId?}]}` → per item `{ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. If `ownedBookId` is set, show "In library" instead of "Request". At most 50 items. It is a `POST`, so a read-only key is refused (`API_KEY_READ_ONLY`).
 
 **Submit:**
 
@@ -218,34 +231,145 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
   "preferredFormats": ["epub"], "note": "≤2000?" }
 ```
 
-→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId` or `selfServe` (they need extra permissions).
+→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId`. `selfServe: true` only with `book_request_self_fulfill`: approved at once, needs a library (`SUBMIT_DESTINATION_REQUIRED`), at most ten unfinished (`403 SUBMIT_SELF_SERVE_LIMIT`), and cancelled after six hours without a copy chosen. Unknown fields are refused, and `seriesIndex` must be a whole number. `language` is a strict filter on what BookOrbit may fetch: send the reader's choice, never just the edition's.
 
 **List and status (the Requests screen):**
 
 - `GET /book-requests?page=&limit=&status=&mediaKind=&sortBy=createdAt&sortDir=desc&includeDismissed=false` → `{items: BookRequestItem[], total}`
 - `GET /book-requests/:id` → `BookRequestItem`
 - `GET /book-requests/summary` → `{pending, active, mine, mineTotal, allTotal}`
-- `POST /book-requests/:id/cancel` `{deleteFiles: false}`, `POST /book-requests/:id/dismiss`
+- `POST /book-requests/:id/cancel` `{deleteFiles: false}`: only for the person who asked, and it cancels for everyone who joined. Someone who joined gets `403 BOOK_REQUEST_ACTION_FORBIDDEN`.
+- `DELETE /book-requests/:id/subscription` → `204`: leave a request you joined.
+- `POST /book-requests/:id/dismiss`: hide a settled request.
+- `GET /user-preferences/book-requests` → `defaultLanguage` among others.
 
 `BookRequestItem` (relevant fields): `id, title, authors[], coverUrl, mediaKind, status, statusReason, failureCode, decisionNote, decidedAt, matchedBookId, targetBookId, download {…} | null, createdAt, updatedAt`.
 
-**Status mapping to the four states in CLAUDE.md:**
+**What the reader sees** (`Requests.describe`; these words replace the four states in CLAUDE.md):
 
-| BookOrbit `status` | Margin label |
+| BookOrbit `status` | Potato |
 | --- | --- |
-| `pending` | Pending |
-| `approved`, `searching`, `grabbed`, `downloading`, `importing`, `needs_review` | Approved (show "Getting it…" with `statusReason` if present) |
-| `available` | Fulfilled → auto-download via `matchedBookId` |
-| `rejected` | Declined (show `decisionNote`) |
-| `cancelled`, `failed` | Declined / Failed (show `statusReason`) |
+| `pending` | Waiting |
+| `approved` | Approved, or Choose a copy for those who may |
+| `searching`, `grabbed`, `downloading`, `importing` | On its way |
+| `needs_review` | Being checked |
+| `available` | Ready; downloads by itself via `matchedBookId`, or says the account can't open it |
+| `rejected` | Declined, with `decisionNote` |
+| `failed` | Couldn't get it, with a plain sentence for `failureCode` |
+| `cancelled` | not listed |
+
+`statusReason` is written for the administrator and is never shown.
+
+**Rights.** `GET /auth/me` returns the key's effective `permissions` and `isSuperuser`; Potato reads it at sign-in and at every sync (`Requests:setRights`). `manage_book_requests` approves and handles anyone's request through `/admin/book-requests`. `book_request_self_fulfill` handles one's own through `/book-request-fulfilment`, which has the same routes except the queue, approve and reject. A key has a permission only when it was ticked for the key *and* its owner has it. The wrong base answers `403 Missing permission: …`.
+
+| Route, under either base | Answer |
+| --- | --- |
+| `GET ?view=needs_action&selfServe=false&sortBy=createdAt&sortDir=asc` (approvers) | `{items, total}`: pending, approved, needs review and failed requests |
+| `POST /:id/approve` `{targetLibraryId}` (approvers) | The request. No library anywhere: `400 BOOK_REQUEST_DESTINATION_REQUIRED`. Not pending any more: `400 BOOK_REQUEST_NOT_PENDING` |
+| `POST /:id/reject` `{decisionNote}` (approvers) | The request |
+| `GET /:id/releases?refresh=true` | Searches the sources, up to a minute. Below |
+| `POST /:id/releases/search` `{title, isbn: null}` | The same for another title. `isbn: null` matters: otherwise the request's ISBN still leads. The plain `GET` repeats this list for three minutes, so Potato always sends `refresh=true` |
+| `POST /:id/grab` `{indexerId, releaseGuid}` | The request, `grabbed`. Refused: `GRAB_RELEASE_REFUSED`, `GRAB_SOURCE_REFUSED`, `GRAB_SOURCE_UNAVAILABLE`, `GRAB_VIP_REQUIRED`, `GRAB_CLIENT_REFUSED`, `GRAB_CLIENT_UNAVAILABLE`; the request stays as it was. In a state that can't take one: a `400` without a code |
+| `GET /:id/attempts` | What was tried, newest first: `indexerId, indexerName, releaseTitle, status, errorMessage`. No release id, so Potato matches by source and title |
+| `GET /:id/review` | `{bookDockFileId, canFile, heldOnRequest, verification: {score, threshold, passed, reason, rows: [{field, requested, imported, verdict}]}, files, edition}`. `bookDockFileId` is null when the file is gone. `passed` can be true: a file is also held when its name is already taken in the library |
+| `POST /:id/force-file` | The request, `available`. If the file still can't be placed: a `400` without a code, and the request stays in review |
+| `POST /:id/discard-import` | The request, `failed`; another copy can be chosen |
+
+`GET /libraries` lists the ones the account can open (`id, name, readOnly`); `GET /book-requests/default-destinations` → `{ebook: {libraryId, libraryName, folderId}, audiobook: …}`, ids null without a default.
+
+**A found release** (`ReleaseCandidateItem`), checked again on 2026-12-22 in the 3.13.0 source and on a throwaway server with a made-up source. All fields are always present; "null" is what they hold when the source is silent.
+
+| Field | Holds | Null, empty or odd |
+| --- | --- | --- |
+| `indexerId`, `indexerName` | The source, by the name its administrator gave it (1 to 100 characters) | never null |
+| `format` | One format, lower case: the first of `formats` | null when neither the source nor the title names one |
+| `formats` | **Every** format the release claims, the request's preferred ones first. What the source states wins; otherwise words in the title (`[ENG / MOBI EPUB AZW3]` gave all three) | `[]` when unknown. Several formats usually mean one book in several files |
+| `sizeBytes` | The whole release, extras and other formats included | null when not stated, and `0` from some sources: treat both as not stated |
+| `language` | As the source wrote it: `en`, `ENG`, `English`; else read from the title | null is common. A language that differs from the request's never gets this far |
+| `fileCount` | Book files if the source lists them, else all files | null is common. The exact number is only known from `POST /:id/releases/inspect` (`units`: the separate books inside) |
+| `seeders`, `leechers`, `grabs` | People sharing, fetching, and finished downloads | null when not stated, which is not zero. Zero sharing is filtered out |
+| `score`, `reasons[{code, points, detail?}]` | 0 to 100, best first in the list. `detail` is missing, not null, when there is none | |
+| `tier`, `tierName`, `profileMismatch` | The server's quality tier | null without tiers |
+| `vipOnly`, `freeleech`, `alreadyGrabbed`, `dramatized` | Flags; `alreadyGrabbed` is about the server's account at the source, not about this request | false when not stated |
+| `abridged` | true, false | null when not stated |
+| `narrators`, `series`, `audio`, `publishedAt`, `infoUrl`, `hasCover`, `guid`, `title` | Details | empty or null, except `guid` and `title` |
+
+There is no field for the edition: it can only be read in the release's own title. How a release arrives (`delivery`: torrent, usenet or file) belongs to the source, in the answer's `indexers[]`, next to `ok`, `failure`, `count` and `filtered`. The web page's row shows: score; title; delivery, source; "Best match" and the flags; all formats, language, file count, size, people sharing, downloads, date. What every row has in common it says once above the list.
+
+`score` rises with the format the request prefers (12 points instead of 6), and Potato's requests prefer EPUB, so an EPUB now stands 6 points above an equal PDF.
 
 **Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[CHECKED: there is no `updatedSince` filter in `ListBookRequestsDto`; Margin polls page 1 sorted by `createdAt desc` and compares `status`/`updatedAt` with the last poll (`requests.lua`).]**
 
-**Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows the same four states and offers the same "In your library" short-circuit.
+**Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows similar states and offers the same "In your library" short-circuit.
 
 ### 3.9 Capabilities and versioning
 
 `GET /koreader/plugin/version` (KO auth, headers `x-bookorbit-device-id`, `x-bookorbit-plugin-version`) → `{pluginVersion, serverVersion, capabilities[]}`. Capabilities in `v3.13.0`: `catalogBulkManifest, catalogDashboardSections, bookmarkSync, readAloudDeliveryVariants, readAloudDeliverySettings, catalogListsV2, catalogPublishedSort, sidecarState, annotationPendingBooks, catalogBooksQuery`. Margin should refuse to sync, with a clear "Update BookOrbit" message, if the core ones it relies on are missing. `GET /koreader/plugin/package` serves the official plugin zip; Margin ignores it.
+
+### 3.10 Home, Goals and Store data
+
+Captured from the live server. "KO" is the sync login, "Key" the API key.
+
+**One call covers Home and Goals:** `GET /koreader/plugin/catalog/dashboard` (KO):
+
+```json
+{ "displayName": "Local Admin", "username": "admin", "totalBooks": 32,
+  "browseCounts": {"inProgress": 3, "libraries": 1, "authors": 22, "series": 0, "collections": 0, "smartScopes": 0},
+  "continueReading": ["book list items, at most a handful, latest first"], "discover": ["12 random books"],
+  "readingGoal": {"goalBooks": null, "completedBooks": 4, "year": 2026},
+  "readingStreak": {"currentStreak": 5, "longestStreak": 5, "lastSevenDays": [false, false, true, true, true, true, true]},
+  "readingYear": {"startDate": "2025-12-17", "minutes": ["371 whole numbers, one per day, the last is today"]},
+  "finishedThisYear": ["book list items plus finishedOn: YYYY-MM-DD"],
+  "achievements": {"earned": 6, "total": 87,
+    "next": {"key": "seasonal_reader", "groupKey": null, "name": "Four Seasons", "description": "…", "rarity": "epic",
+             "iconName": "sun", "threshold": 4, "currentProgress": 3, "awardedAt": null},
+    "latest": {"name": "Standing Ovation", "awardedAt": "2026-12-22T06:25:56.254Z", "threshold": null, "currentProgress": null}},
+  "highlightOfTheDay": null, "yearAgo": null }
+```
+
+- `achievements` is `null` when the reader turned them off. `next` and `latest` can each be `null`.
+- Days are cut in the time zone stored in the reader's BookOrbit account settings, UTC if none. A day counts for the streak with any reading at all, so BookOrbit's streak does not depend on a minutes goal.
+- `readingYear` covers more than the calendar year; count only dates in the current year.
+
+**Yearly goal.** Read from `readingGoal.goalBooks`. Write with `PATCH /users/me/settings` (Key, needs a **write** key, no extra permission): `{"settings": {"dashboardConfig": {"readingGoal": 24}}}`. **The server replaces `dashboardConfig` as a whole**: sending only `readingGoal` was seen to erase the reader's web dashboard widgets and library choice. Always read `settings.dashboardConfig` from `GET /auth/me` first, change `readingGoal` in it, and send all of it. `"readingGoal": null` clears the goal.
+
+**Daily minutes goal.** BookOrbit has none. It is a setting on the device.
+
+**Genres** (Key; a read-only key is enough, no permission needed; the KO login gets `401`):
+
+- `GET /genres?page=0&size=200&sort=bookCount&order=desc` → `{items: [{id, name, bookCount, readCount, readingCount, libraryCount, lastAddedAt, coverBookIds[]}], total, page, size, totals}`. Pages start at **0**, `size` ≤ 200, `sort` is `name`, `bookCount`, `readProgress`, `libraryCount` or `lastAddedAt`.
+- `POST /genres/:id/books/query` `{"sort": [{"field": "addedAt", "dir": "desc"}], "pagination": {"page": 0, "size": 200}}` → `{items: [book cards], total, page, size}`. Book cards are not catalogue list items; Potato uses only their `id`.
+
+**Discover** is `GET …/catalog/dashboard/discover` (KO): a random dozen from the reader's own library, nothing external. (A separate `/discover` module exists on BookOrbit's `master` after 3.13.0. It isn't in 3.13.0 and Potato doesn't use it.)
+
+**Uploads** (Key): `GET /uploads/capabilities` → `{maxFileSizeBytes, chunkSizeBytes, supportedFormats[], canUploadToLibrary, canUseBookDock, libraries: [{id, name, allowedFormats, folders}]}`. Uploading needs the `library_upload` permission on the key: `POST /libraries/:id/upload` (multipart), or a chunked session under `/uploads`. There is no list of past uploads for a client to show. With the key setup asks for, `canUploadToLibrary` is `false` and `libraries` is empty.
+
+**Lists.** `GET …/sections/collections` and `/sections/series` (KO), then `/books?collectionId=` or `?seriesId=`.
+
+**Time left in a book** isn't in the KOReader catalogue. `POST /dashboard/widgets/batch` `{"widgets": ["currently-reading"]}` (write key) carries `secondsLeft` per book at the reader's pace. Chapter names aren't offered by either; they come from the open book on the device.
+
+**Routes a key can't use.** The single-widget routes (`/dashboard/widgets/reading-goal`, `/reading-streak`, `/currently-reading`, …) and `/user-statistics/activity-*` are reserved for BookOrbit's own iOS and Android apps by attestation and answer `403 API_KEY_ROUTE_FORBIDDEN`. Potato must not try to pass as those apps, and doesn't need to: the dashboard above has the same data.
+
+**How Potato uses it**
+
+| Screen element | Endpoint | Kept until | Offline | When absent |
+| --- | --- | --- | --- | --- |
+| Greeting name | `GET /auth/me` → `name` (Key), at sign-in; same as `dashboard.displayName` | sign-out | saved name | "Good evening" alone |
+| Continue reading | `/books` list items + the device's own record | next sync | works | the hero is left out |
+| Chapter, time left | the device's own record from the open book | next reading | works | only the percentage |
+| Recently added | `/books?sort=recently_added` index | next sync | works | the shelf is left out |
+| Want to read | `readStatus = want_to_read` in the same index | next sync | works | the shelf is left out |
+| Streak, seven days, longest | `dashboard.readingStreak` + `readingYear`, merged with this device's own minutes | next sync | today's reading still counts | 0 days, empty week |
+| Today, daily goal | `readingYear` last day, or this device's minutes if larger; goal is a device setting (30 min) | next sync / every opening | works | 0 of 30 min |
+| Yearly goal | `dashboard.readingGoal` | next sync | last known | "Tap Edit goals…" and the count of books read |
+| Edit yearly goal | `GET /auth/me`, `PATCH /users/me/settings` (write key) | — | not saved, says so | with a read-only key: says the key must allow changes |
+| Time read | `readingYear.minutes` by month and week | next sync | works | flat baselines |
+| Achievements | `dashboard.achievements` | next sync | last known | the section is left out |
+| Discover | `/dashboard/discover` (KO) | next sync | last picks | the shelf is left out |
+| Genres | `/genres`, `/genres/:id/books/query` (Key) | next sync | last known list | the section is left out |
+| Collections, series | `/sections/…`, `/books?…` (KO) | next sync | works | "No lists yet" |
+| Requests | §3.8 (Key) | next sync | last known | empty state |
+| Uploads | — | — | — | segment left out: no history to show, and uploading needs a permission setup doesn't ask for |
 
 ---
 

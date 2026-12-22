@@ -26,6 +26,7 @@ local Catalog = require("apps/margin/bookorbit/catalog")
 local Config = require("apps/margin/bookorbit/config")
 local Coordinator = require("apps/margin/bookorbit/coordinator")
 local Delivery = require("apps/margin/bookorbit/delivery")
+local Goals = require("apps/margin/bookorbit/goals")
 local Http = require("apps/margin/bookorbit/http")
 local Outbox = require("apps/margin/bookorbit/outbox")
 local Progress = require("apps/margin/bookorbit/progress")
@@ -74,6 +75,7 @@ function Service.new(deps)
         network = deps.network,
         policy = deps.policy,
         local_books = deps.local_books,
+        local_minutes = deps.local_minutes, -- fn(since) -> { ["2026-12-22"] = minutes read here }
         logger = deps.logger,
     }
     ctx.store = deps.store or Store.new({ fs = ctx.fs, json = ctx.json })
@@ -95,15 +97,20 @@ function Service.new(deps)
     ctx.stats = Stats.new(ctx)
     ctx.states = States.new(ctx)
     ctx.requests = Requests.new(ctx)
+    ctx.goals = Goals.new(ctx)
     ctx.sync = Sync.new(ctx)
     ctx.coordinator = Coordinator.new({ now = clock.now })
 
     ctx.outbox:register("progress", function(payload) return ctx.progress:replay(payload) end)
     ctx.outbox:register("request", function(payload) return ctx.requests:replay(payload) end)
+    ctx.outbox:register("read_status", function(payload)
+        local ok, err = ctx.catalog:setReadStatus(payload.book_id, payload.status)
+        return ok and true, err
+    end)
 
     local self = setmetatable({ ctx = ctx }, Service)
     for _, name in ipairs({ "config", "http", "capabilities", "outbox", "auth", "catalog", "delivery",
-            "progress", "annotations", "stats", "states", "requests", "sync", "coordinator", "store" }) do
+            "progress", "annotations", "stats", "states", "requests", "goals", "sync", "coordinator", "store" }) do
         self[name] = ctx[name]
     end
     return self

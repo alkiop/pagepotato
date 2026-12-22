@@ -3,8 +3,8 @@
 # This is deliberately separate from upstream's push_or_pr.yml / build.yml so that
 # rebasing on koreader/koreader never conflicts with it. It mirrors the steps
 # upstream CI runs for its `android-*` jobs (see .ci/build_jobs.yml and
-# .github/workflows/build_matrix.yml), restricted to the ABI the Boox Go Color 7
-# (Gen II) needs.
+# .github/workflows/build_matrix.yml), for arm64 (the Boox Go Color 7 Gen II) and
+# x86_64, which the emulator job boots. See docs/build.md.
 
 name: Margin Android APK
 
@@ -17,18 +17,27 @@ on:
       - "**"
     tags-ignore:
       - "**"
+    paths-ignore: # nothing in the APK changes
+      - 'docs/**'
+      - '*.md'
   pull_request:
+  workflow_call: # margin-upstream.yml
+    inputs:
+      upstream:
+        description: "Merge KOReader's newest stable release first"
+        default: false
+        type: boolean
   workflow_dispatch:
     inputs:
-      arch:
-        description: 'Android ABI (arm64 for the Go Color 7, arm for older devices)'
-        default: arm64
-        type: choice
-        options: [arm64, arm]
+      publish:
+        description: 'Publish the arm64 APK as a GitHub prerelease'
+        default: false
+        type: boolean
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A push must not cancel a build that is nearly done, nor a publish run.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -37,15 +46,22 @@ defaults:
 env:
   # Keep in sync with the `android` image in .ci/build_jobs.yml.
   KOANDROID_IMAGE: koreader/koandroid:6.0.0-22.04
-  ANDROID_ARCH: ${{ inputs.arch || 'arm64' }}
   CLICOLOR_FORCE: '1'
 
 jobs:
 
   apk:
-    name: APK (${{ inputs.arch || 'arm64' }})
+    name: APK (${{ matrix.arch }})
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    env:
+      ANDROID_ARCH: ${{ matrix.arch }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
 
     steps:
 
@@ -60,6 +76,22 @@ jobs:
         # e.g. v2026.07.2-123-gabcdef instead of v0000.00-0-g…
         run: |
           git fetch --no-tags --quiet https://github.com/koreader/koreader.git '+refs/tags/v*:refs/tags/v*' || echo 'WARNING - could not fetch upstream tags'
+
+      - name: Merge the newest stable KOReader
+        if: inputs.upstream
+        run: |
+          tag="$(git tag --list 'v2*' --sort=-version:refname | head -1)"
+          git -c user.name=ci -c user.email=ci@localhost merge --no-edit "${tag}"
+
+      - name: Version
+        id: version
+        # <upstream KOReader version>-margin.<n>, n being this workflow's run number.
+        run: |
+          upstream="$(git describe --abbrev=0 --match='v[0-9]*')"
+          version="${upstream}-margin.${GITHUB_RUN_NUMBER}"
+          echo "version=${version}" >>"${GITHUB_OUTPUT}"
+          echo "APK=Potato-${version}-${ANDROID_ARCH}.apk" >>"${GITHUB_ENV}"
+          echo "VERSION_NAME=${version}" >>"${GITHUB_ENV}"
 
       - name: Checkout submodules
         run: git submodule update --depth 1 --init --jobs 4 --recursive
@@ -84,6 +116,16 @@ jobs:
           path: ccache
           key: margin-ccache-${{ env.ANDROID_ARCH }}-${{ github.sha }}
           restore-keys: margin-ccache-${{ env.ANDROID_ARCH }}-
+
+      - name: Cache Gradle downloads
+        # Maven Central rate-limits the runners (HTTP 429).
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+          key: margin-gradle-${{ env.ANDROID_ARCH }}-${{ hashFiles('platform/android/luajit-launcher/**/*.gradle', 'platform/android/luajit-launcher/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: margin-gradle-${{ env.ANDROID_ARCH }}-
 
       - name: Start build container
         run: |
@@ -120,7 +162,24 @@ jobs:
         run: ./kodev docker kontainer exec make --assume-old=base all
 
       - name: Build APK
-        run: ./kodev docker kontainer exec make --assume-old=all skeleton update
+        run: ./kodev docker kontainer exec make --assume-old=all ANDROID_NAME="${VERSION_NAME}" ANDROID_APK="${APK}" skeleton update
+
+      - name: Sign with the release key
+        # Without the secrets the APK keeps uber-apk-signer's public debug key.
+        env:
+          KEYSTORE_BASE64: ${{ secrets.POTATO_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.POTATO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.POTATO_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.POTATO_KEY_PASSWORD }}
+        run: |
+          if [[ -z "${KEYSTORE_BASE64}" ]]; then
+            echo '::notice::No release keystore in the repository secrets: signed with the debug key.'
+            exit 0
+          fi
+          trap 'rm -f release.keystore' EXIT
+          base64 --decode <<<"${KEYSTORE_BASE64}" >release.keystore
+          ./kodev docker kontainer exec uber-apk-signer --allowResign --overwrite --apks "${APK}" \
+            --ks release.keystore --ksAlias "${KEY_ALIAS}" --ksPass "${KS_PASS}" --ksKeyPass "${KEY_PASS}"
 
       - name: ccache stats
         if: always()
@@ -135,9 +194,9 @@ jobs:
 
       - name: Inspect APK
         run: |
-          ls -l koreader-android-*.apk
+          ls -l "${APK}"
           ./kodev docker kontainer exec bash -c '
-            apk=$(ls koreader-android-*.apk | head -1)
+            apk=$(ls Potato-*.apk)
             aapt=$(ls -d /opt/android-sdk-linux/build-tools/*/aapt | tail -1)
             "$aapt" dump badging "$apk" | grep -E "^(package|sdkVersion|targetSdkVersion|application-label|native-code)"
           ' | tee apk-info.txt
@@ -151,9 +210,99 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: margin-android-${{ env.ANDROID_ARCH }}-${{ github.sha }}
+          name: Potato-${{ matrix.arch }}
           path: |
-            koreader-android-*.apk
+            ${{ env.APK }}
             apk-info.txt
           if-no-files-found: error
           retention-days: 14
+
+  emulator:
+    name: Boot on Android 13
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          show-progress: false
+
+      - name: Download the x86_64 APK
+        uses: actions/download-artifact@v8
+        with:
+          name: Potato-x86_64
+          path: apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+
+      - name: Boot, launch and exercise Potato
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 33
+          target: default
+          arch: x86_64
+          ram-size: 3072M
+          disk-size: 6G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          disable-animations: true
+          script: tools/margin/android-smoke.sh "$(echo apk/Potato-*.apk)" smoke
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo '### Android 13 emulator'
+            echo '```'
+            cat smoke/results.txt
+            echo '```'
+          } >>"${GITHUB_STEP_SUMMARY}" || true
+
+      - name: Small screenshots in the log
+        # For readers who can reach the job log but not GitHub's artifact storage:
+        # each line is "SHOT <name> <base64 JPEG>".
+        if: always()
+        run: |
+          command -v convert >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick >/dev/null; }
+          for f in smoke/*.png; do
+            echo "SHOT $(basename "${f}" .png) $(convert "${f}" -resize 560x -colorspace Gray -quality 45 jpg:- | base64 -w0)"
+          done
+
+      - name: Upload screenshots and logcat
+        if: always()
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: emulator-android13
+          path: smoke
+          retention-days: 14
+
+  publish:
+    name: Publish prerelease
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    needs: [apk, emulator]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+
+      - name: Download the arm64 APK
+        uses: actions/download-artifact@v8
+        with:
+          name: Potato-arm64
+          path: apk
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.apk.outputs.version }}
+        run: |
+          gh release create "${VERSION}" apk/Potato-*.apk --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+            --title "Potato ${VERSION}" --generate-notes --prerelease

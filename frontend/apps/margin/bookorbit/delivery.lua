@@ -101,18 +101,21 @@ end
 -- Choosing what and where
 ---------------------------------------------------------------------------
 
---- Picks the readable file of a catalogue book detail.
+--- Picks the readable file of a catalogue book detail. The server marks one
+-- file `primary` and the book's other formats `content`.
 function Delivery.pickFile(detail)
     local files = {}
     for _, file in ipairs(detail and detail.files or {}) do
-        if (file.role == nil or file.role == "content") and file.durationSeconds == nil then
+        if (file.role == "primary" or file.role == "content") and file.durationSeconds == nil then
             table.insert(files, file)
         end
     end
     for _, format in ipairs(Delivery.FORMAT_PREFERENCE) do
+        local match
         for _, file in ipairs(files) do
-            if tostring(file.format):lower() == format then return file end
+            if tostring(file.format):lower() == format and (not match or file.role == "primary") then match = file end
         end
+        if match then return match end
     end
     return nil
 end
@@ -120,7 +123,8 @@ end
 local function sanitize(text)
     text = tostring(text or ""):gsub("[%c/\\:%*%?\"<>|]", " "):gsub("%s+", " ")
     text = text:gsub("^[%s%.]+", ""):gsub("[%s%.]+$", "")
-    if #text > 120 then text = text:sub(1, 120) end
+    -- Cut between characters: half a UTF-8 sequence is not a valid file name on Android.
+    if #text > 120 then text = text:sub(1, 121):gsub("[\192-\255]?[\128-\191]*$", ""):sub(1, 120) end
     return text
 end
 
@@ -360,7 +364,7 @@ function Delivery:downloadBook(book_id, opts)
     if not detail then return nil, err end
     local file = Delivery.pickFile(detail)
     if not file then
-        return nil, Errors.new("not_found", { message = "no readable file for book " .. tostring(book_id) })
+        return nil, Errors.new("unsupported", { message = "This book has no format Potato can open." })
     end
     return self:download({
         book_id = book_id, file = file, book = detail, path = opts.path,

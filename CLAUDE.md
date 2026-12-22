@@ -24,7 +24,7 @@ It replaces three things with one seamless app:
 - **One user per device.** Auth is a BookOrbit API key, entered once at setup.
 - **Server:** self-hosted BookOrbit on Prannoy's home server. The cloud build sandbox will NOT be able to reach it — see §11.
 - **License:** KOReader is AGPL-3.0. This fork stays AGPL-3.0 and public on GitHub. Keep upstream attribution and any vendored plugin licences.
-- **Content policy:** the app only talks to the user's own BookOrbit server. Do not add integrations with download sources, indexers or shadow libraries. Requests go to BookOrbit; what BookOrbit does with them is configured server-side.
+- **Content policy:** the app only talks to the user's own BookOrbit server. Do not add integrations with download sources, indexers or shadow libraries. Requests go to BookOrbit; what BookOrbit does with them is configured server-side. Approving requests and choosing among the copies BookOrbit found is fine, for people whose BookOrbit account and API key allow it; configuring sources is not (decided 2026-12-22).
 
 ## 3. Architecture
 
@@ -70,7 +70,8 @@ It replaces three things with one seamless app:
 
 ### Requests
 - Search (BookOrbit's metadata search) → book card → "Request"
-- My requests with status: pending, approved, fulfilled, declined
+- My requests with status: waiting, approved, on its way, being checked, ready, declined, couldn't get it
+- With the right permissions: approve or decline requests, and choose a copy from what BookOrbit found (score, source, format, size)
 - Fulfilled books download automatically and appear on Home
 - Mirror whatever the BookOrbit iOS app's native request flow does, so behaviour is consistent across devices
 

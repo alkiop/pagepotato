@@ -1,0 +1,38 @@
+# Weekly: does Potato still build and boot on KOReader's newest stable release?
+# Opens an issue when it doesn't. Schedules only run from the default branch.
+
+name: Margin upstream check
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  build:
+    uses: ./.github/workflows/margin-android.yml
+    with:
+      upstream: true
+    permissions:
+      contents: write # asked for by its publish job, which doesn't run here
+
+  report:
+    needs: build
+    if: failure()
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open an issue, unless one is open
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: Potato breaks on the newest stable KOReader
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [[ -z "$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[].number')" ]] || exit 0
+          gh issue create --title "${TITLE}" --body "The weekly check failed: ${RUN}. Run \`scripts/rebase-upstream.sh\` to see the conflict."

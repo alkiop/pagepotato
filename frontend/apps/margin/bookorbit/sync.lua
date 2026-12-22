@@ -264,7 +264,12 @@ function Sync:sweep(opts)
         end
     end
 
+    -- After this device's reading is up, so the answer includes it.
+    report.goals, report.goals_error = ctx.goals:refresh()
+
     if ctx.config:hasKey() then
+        report.user = ctx.auth:validateKey()
+        if report.user then ctx.requests:setRights(report.user) end
         if opts.deliver == false then
             report.requests, report.requests_error = ctx.requests:poll()
         else
