@@ -105,7 +105,7 @@ function Book:head(book, width)
             app:refresh()
         end))
 
-    local filler = math.max(0, cover_h - top:getSize().h - bottom:getSize().h)
+    local filler = math.max(theme.gap.s, cover_h - top:getSize().h - bottom:getSize().h)
     return kit.row{
         align = "top",
         kit.cover(book, app.books:coverPath(book), cover_w, cover_h),
@@ -128,11 +128,9 @@ function Book:build(width, height)
 
     local room = height - head:getSize().h - theme.gap.l - theme.touch - actions:getSize().h - theme.gap.m
     local text = app.books:description(book.id)
-    local gray
-    if not text then
-        text = self.fetch and "" or "The description shows up here once your library can be reached."
-        gray = true
-    end
+    local gray = not text or text == ""
+    if text == "" then text = "BookOrbit has no description for this book."
+    elseif not text then text = self.fetch and "" or "The description shows up here once your library can be reached." end
     local box = TextBoxWidget:new{
         text = text, face = kit.face("prose"), width = width, height = room, line_height = 0.35,
         fgcolor = gray and theme.secondary or theme.black, auto_para_direction = true,
