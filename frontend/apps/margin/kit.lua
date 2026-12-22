@@ -574,12 +574,12 @@ function kit.list(screen, width, height, items, row)
 end
 
 --- A page with nothing on it yet: the potato, a line, a plain sentence, and maybe a button.
--- opts: art (default "potato"), note, button = { label, fn }.
+-- opts: note, button = { label, fn }.
 function kit.empty(width, height, line, opts)
     opts = opts or {}
     local col = kit.col{
         align = "center",
-        kit.icon(opts.art or "potato", theme.u(130)), kit.v("m"),
+        kit.icon("potato-reading", theme.u(130)), kit.v("m"),
         kit.para(line, "book_l", math.floor(width * 0.8), { align = "center" }),
     }
     if opts.note then

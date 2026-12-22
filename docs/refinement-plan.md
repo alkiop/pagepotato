@@ -89,7 +89,7 @@ Rule for all of it (the "ponytail" rule Prannoy asked for): the smallest change 
 | --- | --- | --- |
 | 0. Groundwork (done) | `theme.top`, title style, launcher frontlight fix (pagepotato-launcher PR 1) | every screen has the space |
 | A. Sign-in service | `account.lua`, `bookorbit/auth.lua`, `http.lua`, mock server, specs, `bookorbit-api.md` | a spec for every row of the table in 1.2 and for both files in 1.3 |
-| B. Setup | `setup.lua`, `signin.lua`, `checklist.lua`, `potato.svg` | Welcome to library with one login or one file; every failure has a sentence |
+| B. Setup | `setup.lua`, `signin.lua`, `checklist.lua`, `potato-reading.svg` | Welcome to library with one login or one file; every failure has a sentence |
 | C. Home, Library, Book details, Goals | those four screens | match the mockups; hold up with long titles, no covers, empty library |
 | D. Store, Settings, reader | those screens, `requests` views, `quick.lua` | same |
 | E. Integration | merges, `design.md`, `CLAUDE.md` 4 and 13, lint, specs, emulator walk through every screen | all green |
@@ -103,7 +103,7 @@ A to D run at the same time in separate worktrees; E merges them. F repeats unti
 
 The app stays calm and exact; the potato is where the joke lives. It appears where a page would otherwise be empty: Welcome, an empty library, no requests, no goals, nothing found, offline with nothing to show, all device steps done. One dry line each, always with the plain fact and what to do next. Never in an error that costs the reader something, never over content, never while reading, at most one per screen. No exclamation marks. Still, never animated.
 
-The potato is our own drawing (`icons/potato.svg`), with the deadpan face Prannoy liked. His reference picture is of unknown origin and stays out of this public repository.
+The potato is the one reading a book from the approved Welcome mockup (`icons/potato-reading.svg`), at Prannoy's request. It was drawn after a picture he sent; who made that picture isn't known, so swap the file if the rights turn out to be a problem.
 
 ## Decided overnight, easy to change
 
