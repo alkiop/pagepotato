@@ -513,7 +513,7 @@ function kit.header(screen, width)
         kit.text(screen.heading and screen:heading() or screen.title, "title", { width = room }),
         kit.text(screen.subtitle and screen:subtitle() or kit.today(), "small", { width = room, color = theme.secondary }),
     }
-    screen.head = kit.spread(width, left, right, theme.u(64))
+    screen.head = kit.spread(width, left, right, theme.u(72))
     return screen.head
 end
 
@@ -590,6 +590,19 @@ function kit.list(screen, width, height, items, row)
     end
     if pages == 1 then return content end
     return kit.fill(height - theme.gap.m, content, kit.pager(width, screen.page, pages, function(step) screen:turn(step) end))
+end
+
+local PARTICLES = { le = true, la = true, de = true, du = true, da = true, di = true, del = true, der = true, den = true,
+    van = true, von = true, st = true, ["st."] = true }
+
+--- "Ursula K. Le Guin" gives "Le Guin".
+function kit.surname(name)
+    local rest, surname = name:match("^(.-)(%S*)$")
+    while true do
+        local before, word = rest:match("^(.-)(%S+)%s*$")
+        if not word or not PARTICLES[word:lower()] then return surname end
+        rest, surname = before, word .. " " .. surname
+    end
 end
 
 --- A page with nothing on it yet: the potato, a line, a plain sentence, and maybe a button.

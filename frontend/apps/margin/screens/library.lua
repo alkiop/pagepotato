@@ -150,7 +150,7 @@ local function byline(book, width)
         if #right > 0 then table.insert(right, kit.h("xs")) end
         table.insert(right, kit.icon("cloud", theme.u(18)))
     end
-    local surname = ((book.authors or {})[1] or ""):match("%S*$")
+    local surname = kit.surname((book.authors or {})[1] or "")
     return kit.spread(width, kit.text(surname, "small", {
         width = width - right:getSize().w - theme.gap.xs, color = theme.secondary,
     }), right)
