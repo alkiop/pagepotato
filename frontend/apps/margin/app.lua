@@ -56,13 +56,14 @@ function App:start()
     UIManager:scheduleIn(Policy.SYNC_EVERY, function() self:tick() end)
 end
 
---- True until the setup steps after signing in are done, also across a restart.
+--- True from signing in until the reader has seen their library, also across a restart.
 function App:settingUp() return self.service.store:ns("setup").pending == true end
 
 function App:isMetered() return system.isMetered() == true end
 
+--- Without an API key (signed in with BookOrbit's plugin file) everything works but requests.
 function App:signedIn()
-    return self.service.config:serverUrl() and self.service.config:hasKey() and self.service.config:hasKoreaderLogin()
+    return self.service.config:serverUrl() and self.service.config:hasKoreaderLogin()
 end
 
 --- Replaces everything with a tab root. The new screen goes up before the old
@@ -133,6 +134,10 @@ function App.explain(err)
     if err and err.code == "API_KEY_READ_ONLY" then
         return "Your API key can only read. In BookOrbit, make one with Read and write access and the book requests permission, then enter it in Settings, Account."
     end
+    if kind == "not_configured" then return "This needs your BookOrbit account. Sign in with it in Settings, Account." end
+    if kind == "forbidden" and (err.message or ""):find("book_request_access", 1, true) then
+        return "Your BookOrbit account isn't allowed to request books. Ask whoever runs your library to allow it."
+    end
     if kind == "auth" or kind == "api_key" or kind == "forbidden" then
         return "BookOrbit didn't accept your sign-in. Check it in Settings, Account."
     end
@@ -159,6 +164,15 @@ end
 --- Returns the local path, or nil after telling the reader what went wrong.
 -- A book too large for a metered network is kept for the next sync on Wi-Fi.
 function App:download(book, force)
+    if not system.permissions.has("storage") then
+        kit.ask("Books are kept on this device. Android needs your permission for that once. Allow it, then open the book again.", {
+            { "Cancel" }, { "Allow", function()
+                local ok, err = system.permissions.request("storage")
+                if not ok then kit.ask(err, { { "OK" } }) end
+            end },
+        })
+        return
+    end
     local done, err = self:busy("Downloading " .. book.title, function(set)
         local last = os.time()
         return self.service.delivery:downloadBook(book.id, { force = force, on_progress = function(got, total)

@@ -38,28 +38,42 @@ CLAUDE.md assumes a single BookOrbit **API key**. The server actually has three 
 
 So everything Margin needs for **reading** (progress, highlights, sessions, catalogue, downloads) lives behind KOReader sync credentials, and **requests** live behind the general API.
 
-### Decision (2026-12-18)
+### Decision (2026-12-22): one BookOrbit login gets both
 
-Prannoy already has a KOReader sync login in use on another device. **Margin's setup asks for that existing KOReader username and password once**, plus the API key for requests and metadata search. Margin never creates, resets or changes the KOReader credential, so other devices keep working. Both secrets are stored with Android Keystore-backed encryption; the password is kept only as `md5(password)`, which is what the server expects in `x-auth-key`.
+Replaces the 2026-12-18 decision to ask for the API key and the sync login separately. The reader types the address, their BookOrbit username and password; `account.lua` does the rest. Contract **read in BookOrbit's source at tag v3.13.0 and exercised against the mock server only; not yet run against a real server.**
 
-Setup validates both: `GET /api/v1/auth/me` with the key (shows the user's name), then `GET /api/v1/koreader/users/auth` with the KOReader headers. The options considered are kept below for reference.
+| Step | Request | Notes |
+| --- | --- | --- |
+| 1 | `GET /health`, then `GET /auth/login-options` (public) | `passwordLoginEnabled: false` stops here. A 404 is ignored |
+| 2 | `POST /auth/login` (public) `{username, password, clientKind: "native", deviceLabel}` | `{accessToken, refreshToken, sessionId, user}`. `user.permissions` is `["*"]` for a superuser. `native` returns the refresh token in the body instead of a cookie; without it, it can't be logged out this way. Limit: 5 a minute |
+| 3 | `POST /api-keys` (session) `{name, access: "write", expiresInDays: null, permissions[]}` | `{key: {id, ...}, token}`. Needs the `api_keys` permission. `null` means no expiry; leaving it out means the default lifetime. Asking for a permission the account lacks is a 400, so only those it has are sent |
+| 4 | `GET /koreader/credentials` (session or key, `koreader_sync`) | No sync login: an empty answer, not a 404 |
+| 5a | None: `POST /koreader/credentials {username, password}` | Username 3 to 100 characters and unique on the server; 409 `Username already taken`. The password is random, and only its md5 is kept |
+| 5b | One exists: `GET /koreader/plugin-package?origin=<server>` (session or key, `koreader_sync`) | A zip; `bookorbit.koplugin/bookorbit_provision.lua` holds `server_url`, `username`, `userkey` (md5 of the password). Matched as text, never run |
+| 6 | `POST /auth/logout {refreshToken}` (public) | Always, also after a failure |
 
-### Options considered
+Session routes take `Authorization: Bearer <accessToken>`. `/api-keys` refuses API keys (`API_KEY_ROUTE_FORBIDDEN`); steps 4 and 5 accept them, so signing in with only an API key works too. Potato never changes an existing sync login, so other devices stay signed in. The password and the session are never stored.
 
-**Option A (recommended): the API key provisions the KOReader credential.**
+What can go wrong:
 
-`POST/PATCH/GET /api/v1/koreader/credentials` are ordinary authenticated routes guarded by `@RequirePermission(koreader_sync)`. `koreader_sync` is in `API_KEY_GRANTABLE_PERMISSIONS`, and these routes are not on the list of routes that refuse API keys (only single routes and controllers marked `@InteractiveOnly()` or `@RequireAppAttest()` do; see §3.10). So at setup Margin can:
+| Answer | `err.reason` |
+| --- | --- |
+| `passwordLoginEnabled: false`, or 403 `password_auth_disabled` | `password_login_off` |
+| 401 on login. The same for a wrong password and for an account that only has single sign-on, so the sentence mentions the latter when the server has providers | none, field `password` |
+| 401 `account_locked` with `retryAfterSeconds` (only sent when the password was right) | `locked` |
+| `user.isDefaultPassword`, or 403 `Password change required` on any session route | `default_password` |
+| No `api_keys` permission, 403 `API_KEYS_DISABLED`, 400 `API_KEY_OWNER_NOT_PERMITTED` | `keys_not_allowed` |
+| 409 `API_KEY_LIMIT_REACHED` (25 per account), 400 `API_KEY_EXPIRY_EXCEEDS_CAP` (the server limits a key's life) | `key_limit` |
+| No `koreader_sync` permission | `no_sync_permission` |
+| Package answers 400 (a sync login from before its md5 was kept) or 503 (server without the plugin's files), or can't be read | `need_sync_password` |
 
-1. Take server URL + API key. Call `GET /api/v1/auth/me` and show `name`.
-2. `GET /api/v1/koreader/credentials`. If it returns 404 or empty, `POST /api/v1/koreader/credentials {username, password}` with a random 32-char password. Margin keeps the password in Android Keystore-backed storage and sends `md5(password)` as `x-auth-key`.
+A failure after step 3 revokes the new key (`DELETE /api-keys/:id`, session) and restores the previous sign-in on the device. A sync login made in 5a stays: the next attempt finds and uses it. Signing in again leaves the old key in BookOrbit.
 
-Catch: **each user has at most one KOReader credential** (`createCredentials` throws `409 KOReader credentials already exist`). If Prannoy already uses KOReader sync credentials on another device, Margin must either (a) ask for that existing username and password once, or (b) `PATCH` a new password, which **logs out every other KOReader device**. The setup wizard needs to ask which.
+**The plugin file.** The same zip, downloaded by the reader from BookOrbit's settings, signs in without an API key. The whole library, downloads, progress, highlights and goals work, because they use the sync login. Book requests, browsing by genre and changing the yearly goal need the API key and answer `not_configured`.
 
-API key scope needed for Option A: **Read and write** access (`access: "write"`), plus permissions `koreader_sync` and `book_request_access`, plus `download` if catalogue downloads require it **[CHECKED: the catalogue file download is under the KOReader guard (sync login), so the API key's `download` permission does not matter there; the KOReader user's own permissions do]**.
+**Plain http** is only used for private addresses (private IP ranges, one-word names, `.local`, `.lan`, `.home.arpa`, and Tailscale names, `.ts.net`, whose traffic is already encrypted). For any other host an `http://` address is refused.
 
-**Option B:** ask for both credentials in setup (API key, then KOReader username and password). Simpler server-side, worse first-run experience.
-
-**Option C:** use only the general `/api/v1` API with the key. Rejected for M1: the general annotation and progress routes speak web-reader positions, not KOReader xpointers and partial-MD5 hashes. We'd lose server-side position conversion, hash matching and the reading-session builder that already exist for KOReader.
+**Not used:** the general `/api/v1` annotation and progress routes, which speak web-reader positions instead of KOReader's xpointers and partial-MD5 hashes.
 
 ### Header details
 
@@ -106,7 +120,7 @@ All paths are relative to `<server>/api/v1`. "KO auth" means the `x-auth-user` /
 | `GET /health` | none | Reachability check before asking for credentials |
 | `GET /auth/me` | Key | Returns `AuthUser {id, username, name, permissions[], authenticationMethod: "api_key", ...}`. Show `name` on success. Check `permissions` includes `koreader_sync` and `book_request_access`. |
 | `GET /app-info` | Key **[CHECKED: no `@Public`, so it needs auth; Margin doesn't call it]** | Server version, for diagnostics and capability gating |
-| `GET/POST/PATCH /koreader/credentials` | Key (needs `koreader_sync`) | Option A provisioning. Body: `{username (3–100), password (6–128), readAloudDelivery?}`; `PATCH` also takes `syncEnabled`, `hideAudioOnlyBooks`. `GET` returns `{username, syncEnabled, hideAudioOnlyBooks, createdAt}` (never the password). |
+| `GET/POST/PATCH /koreader/credentials` | Key or session (needs `koreader_sync`) | The sync login, §1. Potato never sends `PATCH`. Body: `{username (3–100), password (6–128), readAloudDelivery?}`; `PATCH` also takes `syncEnabled`, `hideAudioOnlyBooks`. `GET` returns `{username, syncEnabled, hideAudioOnlyBooks, createdAt}` (never the password). |
 | `GET /koreader/users/auth` | KO | kosync-compatible login check; `200` if the KOReader credential works |
 
 ### 3.2 Catalogue (Library, Home, Book details)
@@ -388,7 +402,7 @@ This lines up with CLAUDE.md §8. Margin adds request polling and catalogue refr
 
 ## 5. Open questions and guesses, in one list
 
-1. ~~Credential model~~: decided. Reuse the existing KOReader login plus the API key (§1). The API key needs `book_request_access` and write access (to file requests).
+1. ~~Credential model~~: decided. One BookOrbit login gets the API key and the sync login (§1). The API key needs `book_request_access` and write access (to file requests).
 2. Whether a non-official `pluginVersion` string is accepted everywhere (§2).
 3. `matchedBookId` vs `targetBookId` after a request is imported (§3.3).
 4. No `updatedSince` on the request list, so polling compares locally (§3.8).

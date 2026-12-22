@@ -39,7 +39,7 @@ function Adapter.newService(opts)
     local NetworkMgr = require("ui/network/manager")
     local sha2 = require("ffi/sha2")
     local socketutil = require("socketutil")
-    local fs = require("apps/margin/bookorbit/fs").new()
+    local fs = require("apps/margin/bookorbit/fs").new({ lfs = require("libs/libkoreader-lfs") })
     local json = Json.rapidjson()
     return Service.new({
         transport = Transport.new({
