@@ -13,7 +13,7 @@ local Copies = kit.Screen:extend{ page = 1 }
 --- Opens the page once BookOrbit has asked its sources.
 function Copies.open(item, done)
     local found = Copies.search(item, item.title, done)
-    if found then app:push(Copies:new{ title = "Copies of " .. item.title, item = item, query = item.title, found = found, done = done }) end
+    if found then app:push(Copies:new{ title = item.title, item = item, query = item.title, found = found, done = done }) end
 end
 
 function Copies.search(item, query, done)
@@ -40,10 +40,10 @@ function Copies:build(width, height)
     end
     local head = kit.section(width, #copies == 0 and "No copies" or #copies == 1 and "1 copy" or #copies .. " copies", "Search again", function() self:again() end)
     if #copies == 0 then
-        return kit.col{ head, kit.para(#self.found.indexers == 0 and "BookOrbit has no sources to look in. An administrator can add them there."
+        return kit.col{ head, kit.empty(width, height - head:getSize().h, "Nothing to choose from.", { note = #self.found.indexers == 0 and "BookOrbit has no sources to look in. An administrator can add them there."
             or silent == #self.found.indexers and "None of BookOrbit's sources answered. Try again in a few minutes."
             or silent > 0 and "Not every source answered. Try again in a few minutes, or search for a shorter title."
-            or "BookOrbit's sources don't have it. Try a shorter title.", "body", width) }
+            or "BookOrbit's sources don't have it. Try a shorter title." }) }
     end
     local foot = silent > 0 and kit.note(width, silent == 1 and "1 source didn't answer." or silent .. " sources didn't answer.") or kit.v(0)
     height = height - head:getSize().h - foot:getSize().h

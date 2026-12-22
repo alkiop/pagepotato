@@ -51,6 +51,7 @@ function Results:look(field)
     if not app.service.config:hasKey() then return self:update() end
     local found, err = find(self.query, field)
     if not found then
+        app.books:noteFailure(err)
         self:update()
         return complain(err)
     end
@@ -96,9 +97,11 @@ function Results:build(width, height)
     if self.library then return self:owned(width, height) end
     if not app.service.config:hasKey() then return signInFirst(width, height) end
     if not self.results then
-        return kit.empty(width, height, "Potato is offline.", {
-            note = "Looking beyond your own library needs a connection. Check Wi-Fi, then try again.",
-            button = { "Try again", function() self:look(self.by) end },
+        local offline = not app.books:reachable()
+        return kit.empty(width, height, offline and "Potato is offline." or "Ready when you are.", {
+            note = offline and "Looking beyond your own library needs a connection. Check Wi-Fi, then try again."
+                or "This looks beyond your own library.",
+            button = { offline and "Try again" or "Search", function() self:look(self.by) end },
         })
     end
     local other = self.by == "title" and "author" or "title"
@@ -201,7 +204,8 @@ local function search(query)
     local found, err = find(page.query, page.by)
     if found then
         for key, value in pairs(found) do page[key] = value end
-    elseif err.kind ~= "network" and err.kind ~= "timeout" then return complain(err) end
+    elseif err.kind == "network" or err.kind == "timeout" then app.books:noteFailure(err)
+    else return complain(err) end
     app:push(Results:new(page))
 end
 
@@ -334,7 +338,7 @@ function MyRequests:build(width, height)
     local waiting = queue or {}
     local handling = self.handling and queue
     local items = handling and waiting or mine()
-    local other = handling and "My requests" or #waiting > 0 and "To handle (" .. #waiting .. ")" or nil
+    local other = handling and "Yours" or #waiting > 0 and "To handle (" .. #waiting .. ")" or nil
     local label = other and kit.section(width, handling and "To handle" or "Yours", other, function()
         self.handling, self.page = not self.handling, 1
         self:update()
