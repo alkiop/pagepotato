@@ -231,7 +231,7 @@ function kit.segment(items, active, on_change, width, height)
     for _, item in ipairs(items) do
         local on = item[1] == active
         local mark = item.mark or item.icon and kit.icon(item.icon, height - theme.u(16))
-            or kit.text(item[2], "body", { color = on and theme.blue or theme.black })
+            or kit.text(item[2], on and "strong" or "body", { color = on and theme.blue or theme.black })
         local w = width and math.floor((width - 2 * line) / #items) or mark:getSize().w + 2 * theme.gap.m
         table.insert(cells, FrameContainer:new{
             bordersize = 0, padding = 0, radius = math.floor(height / 2) - line,
@@ -348,6 +348,17 @@ function kit.cover(book, path, w, h)
     } }
 end
 
+--- A book on a shelf: its cover over a title that always takes two lines, then `foot`.
+function kit.book(book, path, w, h, foot)
+    local title = kit.para(book.title or "", "caption", w, { lines = 2, leading = 0.15 })
+    return kit.col{
+        kit.cover(book, path, w, h),
+        kit.v("s"),
+        require("ui/widget/container/topcontainer"):new{ dimen = Geom:new{ w = w, h = 2 * title:getLineHeight() }, title },
+        foot,
+    }
+end
+
 --- Full-screen base. Subclasses implement build(width, height) -> widget for
 -- the content area and call self:update() when their data changes.
 -- `tab` puts the header (heading() and subtitle(), or `title`) on top and the tab
@@ -449,7 +460,7 @@ function kit.tabs(width, active)
                 align = "center",
                 kit.icon("tab-" .. tab[1] .. (on and "-on" or ""), theme.u(22)),
                 kit.v(theme.u(2)),
-                kit.text(tab[2], "small", { color = on and theme.blue or theme.black }),
+                kit.text(tab[2], on and "small_strong" or "small", { color = on and theme.blue or theme.black }),
             } },
         }, function()
             if not on then require("apps/margin/app"):go(tab[1]) end
@@ -460,14 +471,14 @@ end
 
 --- A battery outline filled to `percent`.
 function kit.battery(percent)
-    local w, h, line = theme.u(20), theme.u(10), theme.hairline * 2
+    local w, h, line = theme.u(22), theme.u(12), theme.hairline * 2
     local gap = line
     local room = w - 2 * (line + gap)
     return kit.row{
         kit.outline(LeftContainer:new{
             dimen = Geom:new{ w = w - 2 * line, h = h - 2 * line },
             kit.row{ kit.h(gap), kit.rule(math.floor(room * percent / 100), theme.black, h - 2 * (line + gap)) },
-        }, { thickness = line, radius = theme.u(3) }),
+        }, { thickness = line, radius = theme.u(2) }),
         kit.rule(line, theme.black, math.floor(h / 2)),
     }
 end
@@ -477,11 +488,9 @@ end
 function kit.header(screen, width)
     local app = require("apps/margin/app")
     local clock = require("datetime").secondsToHour(os.time(), G_reader_settings:isTrue("twelve_hour_clock"))
-    local percent = Device:getPowerDevice():getCapacity()
     local status = kit.row{
         kit.icon(require("ui/network/manager"):isConnected() and "wifi" or "wifi-off", theme.u(17)), kit.h("s"),
-        kit.battery(percent), kit.h("xs"),
-        kit.text(percent .. "%", "small"), kit.h("s"), kit.text(clock, "small"),
+        kit.battery(Device:getPowerDevice():getCapacity()), kit.h("s"), kit.text(clock, "small"),
     }
     local right = kit.row{
         screen.action and kit.row{ screen:action(), kit.h("m") } or kit.h(0),
@@ -492,7 +501,7 @@ function kit.header(screen, width)
     local room = width - right:getSize().w - theme.gap.m
     local left = kit.col{
         kit.text(screen.heading and screen:heading() or screen.title, "title", { width = room }),
-        kit.text(screen.subtitle and screen:subtitle() or kit.today(), "small", { width = room }),
+        kit.text(screen.subtitle and screen:subtitle() or kit.today(), "small", { width = room, color = theme.secondary }),
     }
     screen.head = kit.spread(width, left, right, theme.u(64))
     return screen.head
@@ -510,14 +519,14 @@ function kit.section(width, label, action, on_tap)
     return kit.spread(width, kit.text(label, "strong"), right, theme.touch)
 end
 
---- "< 3 of 12 >". Nothing when there is one page.
+--- "< Page 3 of 12 >". Nothing when there is one page.
 function kit.pager(width, page, pages, turn)
     if pages <= 1 then return kit.v(theme.touch) end
     local function side(icon, enabled, step)
-        return kit.target(enabled and kit.icon(icon) or kit.h(theme.u(20)), function() if enabled then turn(step) end end, theme.u(64))
+        return kit.target(kit.icon(icon, nil, { dim = not enabled }), function() if enabled then turn(step) end end, theme.u(64))
     end
     return CenterContainer:new{ dimen = Geom:new{ w = width, h = theme.touch }, kit.row{
-        side("back", page > 1, -1), kit.text(page .. " of " .. pages, "body"), side("forward", page < pages, 1),
+        side("back", page > 1, -1), kit.text("Page " .. page .. " of " .. pages, "body"), side("forward", page < pages, 1),
     } }
 end
 

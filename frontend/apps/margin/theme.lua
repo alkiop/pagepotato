@@ -50,6 +50,7 @@ return {
         body = { SLAB, 18 },
         strong = { SLAB_BOLD, 18 },
         small = { SLAB, 15 },
+        small_strong = { SLAB_BOLD, 15 },
         toolbar = { SLAB, 21 }, -- "Aa", as tall as the icons beside it
         caption = { SLAB_BOLD, 13 },
     },
