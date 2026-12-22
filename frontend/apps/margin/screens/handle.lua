@@ -82,4 +82,42 @@ function Handle.approve(item, done)
     end)
 end
 
+local WEB = "Finish this one in BookOrbit on the web."
+
+--- The title and author BookOrbit read from the file.
+local function arrived(review)
+    local found = {}
+    for _, row in ipairs(review.verification and review.verification.rows or {}) do found[row.field] = row.imported end
+    return found.title and Handle.by({ title = found.title, authors = { found.authors } })
+end
+
+--- Is what arrived the right book?
+function Handle.review(item, done)
+    local requests = app.service.requests
+    local review, err = app:busy("Looking at what arrived", function() return requests:review(item) end)
+    if not review then return Handle.finish(nil, err, done) end
+    local got = arrived(review)
+    local units = item.download and item.download.releaseUnits
+    local why = units and #units > 1 and "What arrived for " .. Handle.by(item) .. " holds several books."
+        or not (review.bookDockFileId and review.canFile) and "BookOrbit can't put " .. Handle.by(item) .. " in the library as it is."
+    if why then return kit.ask(why .. " " .. WEB, { { "OK" } }) end
+    local passed = review.verification and review.verification.passed
+    kit.ask(passed and Handle.by(item) .. " has arrived, but BookOrbit didn't put it in the library by itself."
+        or (item.userId == requests:rights().me and "You asked for " or item.requesterName .. " asked for ") .. Handle.by(item) .. ".\n\n"
+            .. (got and "What arrived is " .. got .. "." or "BookOrbit can't tell what arrived."), {
+        { "Wrong book", function()
+            local discarded, discard_err = app:busy("Removing it", function() return requests:discard(item) end)
+            Handle.finish(discarded, discard_err, done)
+        end },
+        { "Keep it", function()
+            local kept, keep_err = app:busy("Putting it in the library", function() return requests:keep(item) end)
+            if not kept and keep_err.kind == "invalid_request" and not keep_err.code then -- its name is taken, or the disk is full
+                done()
+                return kit.ask("BookOrbit couldn't put this file in the library. " .. WEB, { { "OK" } })
+            end
+            Handle.finish(kept, keep_err, done)
+        end },
+    })
+end
+
 return Handle

@@ -362,7 +362,7 @@ function Store:discover(width, height)
     return content
 end
 
-local TASKS = { approve = "Approve?", choose = "Choose a copy" }
+local TASKS = { approve = "Approve?", choose = "Choose a copy", review = "Right book?" }
 
 function Store:requests(width, height)
     local queue = self.queue or {}
@@ -388,7 +388,8 @@ function Store:requests(width, height)
             title = item.title, subtitle = subtitle,
             right = item.queued and "Not sent yet" or TASKS[task] or (Service.describe(item)),
         }, function()
-            if task == "approve" then return Handle.approve(item, function(answer) self:handled(answer) end) end
+            local act = task == "approve" and Handle.approve or task == "review" and Handle.review
+            if act then return act(item, function(answer) self:handled(answer) end) end
             self:tapped(item)
         end)
     end) }
