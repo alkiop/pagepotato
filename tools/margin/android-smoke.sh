@@ -210,6 +210,10 @@ sleep 1
 kill "${logcat_pid}" 2>/dev/null
 crashes="$(grep -hE "FATAL EXCEPTION|Fatal signal|Failed to run script|NativeThread.*(rror|ailed)|Uncaught exception|ANR in ${PKG}|JNI DETECTED ERROR" "${OUT}"/logcat*.txt | head -5)"
 check "no crash in logcat" '' "${crashes}"
+if [[ -n "${crashes}" ]]; then
+    echo '--- app log before each crash'
+    grep -hE -B25 "FATAL EXCEPTION|Failed to run script" "${OUT}"/logcat*.txt | grep -E "Potato|NativeThread|AndroidRuntime|SystemBridge|luajit" | tail -80 | cut -c1-300
+fi
 
 rm -f "${OUT}/.probe"
 note "${failures} failure(s)"

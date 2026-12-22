@@ -240,6 +240,16 @@ jobs:
             echo '```'
           } >>"${GITHUB_STEP_SUMMARY}" || true
 
+      - name: Small screenshots in the log
+        # For readers who can reach the job log but not GitHub's artifact storage:
+        # each line is "SHOT <name> <base64 JPEG>".
+        if: always()
+        run: |
+          command -v convert >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick >/dev/null; }
+          for f in smoke/*.png; do
+            echo "SHOT $(basename "${f}" .png) $(convert "${f}" -resize 560x -colorspace Gray -quality 45 jpg:- | base64 -w0)"
+          done
+
       - name: Upload screenshots and logcat
         if: always()
         uses: actions/upload-artifact@v7.0.1
