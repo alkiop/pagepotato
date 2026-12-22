@@ -65,7 +65,7 @@ Greets by first name and shows real covers. Loading text changes in place; nothi
 
 ## 2. Spacing
 
-- One new token, `top` (about 34u, equal to the side margin), applied in `kit.Screen:layout()` so every screen gets it, and in the reader toolbar.
+- One new token, `top` (about 30u, equal to the side margin), applied in `kit.Screen:layout()` so every screen gets it, and in the reader toolbar.
 - Goals, Book details, sheets from the top edge and pushed screens are checked for lost rows; page counts come from the remaining height already.
 - Setup and Settings use the same title style as the tabs.
 
