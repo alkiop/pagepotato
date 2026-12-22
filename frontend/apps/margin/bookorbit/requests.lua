@@ -188,15 +188,39 @@ function Requests:availability(items, media_kind)
     return body
 end
 
---- Availability for one search candidate.
-function Requests:candidateAvailability(candidate)
-    local list, err = self:availability({ {
+--- The same book as several providers describe it, once: { { candidate, others }, ... }
+-- in the order the providers answered. At most 50, what availability() takes.
+function Requests.group(candidates)
+    local groups, by_key = {}, {}
+    for _, candidate in ipairs(candidates) do
+        local function fold(text) return (tostring(text or ""):lower():gsub("[%s%p]+", " "):gsub("^ ", ""):gsub(" $", "")) end
+        local title = fold(candidate.title or candidate.displayTitle)
+        if title ~= "" then
+            local key = title .. "\0" .. fold(candidate.authors and candidate.authors[1])
+            if by_key[key] then
+                table.insert(by_key[key].others, candidate)
+            elseif #groups < 50 then
+                by_key[key] = { candidate = candidate, others = {} }
+                table.insert(groups, by_key[key])
+            end
+        end
+    end
+    return groups
+end
+
+function Requests.availabilityItem(candidate)
+    return {
         title = candidate.title or candidate.displayTitle or "",
         author = candidate.authors and candidate.authors[1] or nil,
         isbn13 = candidate.isbn13,
         providerKey = candidate.provider,
         providerId = candidate.providerId,
-    } })
+    }
+end
+
+--- Availability for one search candidate.
+function Requests:candidateAvailability(candidate)
+    local list, err = self:availability({ Requests.availabilityItem(candidate) })
     if not list then return nil, err end
     return list[1]
 end

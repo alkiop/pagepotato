@@ -1,2 +1,233 @@
+local Service = require("apps/margin/bookorbit/requests")
+local UIManager = require("ui/uimanager")
+local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
-return kit.Screen:extend{ tab = "requests", build = function() return kit.text("requests", "title") end }
+local theme = require("apps/margin/theme")
+
+local STATUS = { pending = "Pending", approved = "Approved", fulfilled = "Fulfilled", declined = "Declined" }
+
+local function explain(err)
+    if err and err.kind == "forbidden" then
+        return "Your BookOrbit account isn't allowed to request books. An administrator can change that."
+    end
+    return app.explain(err)
+end
+
+local function complain(err) kit.ask(explain(err), { { "OK" } }) end
+
+local function by(item)
+    local author = (item.authors or {})[1]
+    return author and item.title .. " by " .. author or item.title
+end
+
+--- As many rows as fit, and the pager under them. Sets screen.pages.
+local function pagedRows(screen, items, width, height, row)
+    height = height - theme.touch
+    local per_page = math.max(1, math.floor(height / theme.u(68)))
+    local row_h = math.floor(height / per_page)
+    screen.pages = math.max(1, math.ceil(#items / per_page))
+    screen.page = math.min(screen.page, screen.pages)
+    local rows = kit.col{}
+    for i = (screen.page - 1) * per_page + 1, math.min(#items, screen.page * per_page) do
+        table.insert(rows, row(items[i], row_h))
+    end
+    return kit.col{
+        rows, kit.v(height - rows:getSize().h),
+        kit.pager(width, screen.page, screen.pages, function(step) screen:turn(step) end),
+    }
+end
+
+local function turn(self, step)
+    local page = math.max(1, math.min(self.pages or 1, self.page + step))
+    if page ~= self.page then
+        self.page = page
+        self:update()
+    end
+end
+
+---------------------------------------------------------------------------
+-- Search results
+---------------------------------------------------------------------------
+
+local Results = kit.Screen:extend{ page = 1, live = true, turn = turn }
+
+--- results: { { candidate, others, owned, requested }, ... }
+function Results:build(width, height)
+    if #self.results == 0 then
+        return kit.col{ kit.v("l"), kit.para("BookOrbit found nothing for " .. self.title .. ". Try the full title, or the ISBN.", "prose", width) }
+    end
+    return pagedRows(self, self.results, width, height, function(result, row_h)
+        local book = result.candidate
+        local subtitle = table.concat(book.authors or {}, ", ")
+        if book.publishedYear then subtitle = subtitle .. (subtitle ~= "" and ", " or "") .. book.publishedYear end
+        local state = result.owned and "In library" or result.requested and "Requested"
+        return kit.entry(width, row_h, {
+            title = book.title or book.displayTitle, subtitle = subtitle,
+            right = state or kit.text("Request", "strong"),
+        }, function()
+            if result.owned then
+                local owned = app.books:get(result.owned)
+                if owned then app:push(require("apps/margin/screens/book"):new{ book = owned }) end
+            elseif not result.requested then self:confirm(result) end
+        end)
+    end)
+end
+
+function Results:confirm(result)
+    local book = result.candidate
+    kit.ask("Request " .. by({ title = book.title or book.displayTitle, authors = book.authors }) .. "?", {
+        { "Cancel" },
+        { "Request", function()
+            local sent, err = app:busy("Sending your request", function()
+                return app.service.requests:submit(book, { others = result.others, queue_if_offline = true })
+            end)
+            if not sent then return complain(err) end
+            result.requested = true
+            if sent.request then
+                local items = { sent.request }
+                for _, item in ipairs(app.books:requests()) do
+                    if item.id ~= sent.request.id then table.insert(items, item) end
+                end
+                app.books:setRequests(items)
+            end
+            self:update()
+            if sent.queued then
+                kit.ask("Can't reach your library right now. Potato sends this request at the next sync.", { { "OK" } })
+            end
+        end },
+    })
+end
+
+local function search(query)
+    local results, err = app:busy("Searching for “" .. query .. "”", function()
+        local requests = app.service.requests
+        local digits = query:gsub("[%s-]", "")
+        local isbn = (#digits == 13 or #digits == 10) and digits:match("^%d+[%dXx]$")
+        local found, search_err = requests:search(isbn and { isbn = isbn } or { title = query })
+        if not found then return nil, search_err end
+        local groups, wire = Service.group(found.candidates), {}
+        for i, group in ipairs(groups) do wire[i] = Service.availabilityItem(group.candidate) end
+        -- Without an answer every row says Request; the server settles duplicates itself.
+        local known = #wire > 0 and requests:availability(wire) or {}
+        for i, group in ipairs(groups) do
+            local state = known[i] or {}
+            group.owned = state.ownedBookId
+            group.requested = state.alreadySubscribed
+                or app.service.outbox:get("request:" .. group.candidate.provider .. ":" .. group.candidate.providerId) ~= nil
+        end
+        return groups
+    end)
+    if not results then return complain(err) end
+    app:push(Results:new{ title = "“" .. query .. "”", results = results })
+end
+
+---------------------------------------------------------------------------
+-- My requests
+---------------------------------------------------------------------------
+
+local Requests = kit.Screen:extend{ tab = "requests", page = 1, turn = turn }
+
+function Requests:setup()
+    if not app.books:reachable() then return end
+    self.fetch = function()
+        self.fetch = nil
+        local list, err = app.service.requests:list({ limit = Service.POLL_LIMIT })
+        if list then app.books:setRequests(list.items or {}) else app.books:noteFailure(err) end
+        self.problem = err and err.kind == "forbidden" and explain(err) or nil
+        self:update()
+    end
+    UIManager:scheduleIn(0.2, self.fetch)
+end
+
+function Requests:onCloseWidget()
+    if self.fetch then UIManager:unschedule(self.fetch) end
+end
+
+--- Runs a change on the server, then shows the request as it answered.
+function Requests:change(item, message, fn)
+    local ok, err = app:busy(message, fn)
+    if not ok then return complain(err) end
+    local items = {}
+    for _, other in ipairs(app.books:requests()) do
+        if other.id ~= item.id then table.insert(items, other) end
+    end
+    app.books:setRequests(items)
+    self:update()
+end
+
+function Requests:tapped(item)
+    local requests = app.service.requests
+    if item.queued then
+        return kit.ask(by(item) .. " has not been sent yet. Potato sends it at the next sync.", {
+            { "Remove", function()
+                app.service.outbox:remove(item.queued)
+                self:update()
+            end },
+            { "Close" },
+        })
+    end
+    local state = item.margin_state
+    if state == "fulfilled" and item.fulfilled_book_id then
+        return app:open(app.books:get(item.fulfilled_book_id)
+            or { id = item.fulfilled_book_id, title = item.title, authors = item.authors })
+    elseif state == "pending" then
+        kit.ask(by(item) .. " is waiting for approval.", {
+            { "Cancel request", function()
+                self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
+            end },
+            { "Close" },
+        })
+    elseif state == "declined" then
+        local reason = item.decisionNote or item.statusReason
+        kit.ask(by(item) .. " was declined." .. (reason and "\n\n" .. reason or ""), {
+            { "Remove from list", function()
+                self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
+            end },
+            { "Close" },
+        })
+    else
+        kit.ask(by(item) .. " is approved. It downloads to this device once BookOrbit has it.", { { "Close" } })
+    end
+end
+
+function Requests:items()
+    local items = {}
+    for _, entry in ipairs((app.service.outbox:entries())) do
+        if entry.kind == "request" then
+            local body = entry.payload.body
+            table.insert(items, { title = body.title, authors = body.authors, queued = entry.key })
+        end
+    end
+    for _, item in ipairs(app.books:requests()) do table.insert(items, item) end
+    return items
+end
+
+function Requests:build(width, height)
+    local head = kit.col{
+        kit.spread(width, kit.text("Requests", "title"), kit.h(0), theme.u(72)),
+        kit.tap(kit.col{
+            kit.spread(width, kit.row{
+                kit.icon("search"), kit.h("s"),
+                kit.text("Find a book to request", "body", { color = theme.secondary }),
+            }, kit.h(0), theme.touch),
+            kit.rule(width, theme.black, theme.u(1)),
+        }, function()
+            kit.prompt({ hint = "Title or ISBN", action = "Search" }, search)
+        end),
+        kit.v("l"),
+    }
+    local items = self:items()
+    if self.problem or #items == 0 then
+        return kit.col{ head, kit.para(self.problem or
+            "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "prose", width) }
+    end
+    local label = kit.col{ kit.text("My requests", "strong"), kit.v("s") }
+    return kit.col{ head, label, pagedRows(self, items, width, height - head:getSize().h - label:getSize().h, function(item, row_h)
+        return kit.entry(width, row_h, {
+            title = item.title, subtitle = table.concat(item.authors or {}, ", "),
+            right = item.queued and "Not sent yet" or STATUS[item.margin_state],
+        }, function() self:tapped(item) end)
+    end) }
+end
+
+return Requests

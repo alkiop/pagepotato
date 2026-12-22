@@ -100,6 +100,10 @@ function Service.new(deps)
 
     ctx.outbox:register("progress", function(payload) return ctx.progress:replay(payload) end)
     ctx.outbox:register("request", function(payload) return ctx.requests:replay(payload) end)
+    ctx.outbox:register("read_status", function(payload)
+        local ok, err = ctx.catalog:setReadStatus(payload.book_id, payload.status)
+        return ok and true, err
+    end)
 
     local self = setmetatable({ ctx = ctx }, Service)
     for _, name in ipairs({ "config", "http", "capabilities", "outbox", "auth", "catalog", "delivery",

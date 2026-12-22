@@ -120,7 +120,8 @@ end
 local function sanitize(text)
     text = tostring(text or ""):gsub("[%c/\\:%*%?\"<>|]", " "):gsub("%s+", " ")
     text = text:gsub("^[%s%.]+", ""):gsub("[%s%.]+$", "")
-    if #text > 120 then text = text:sub(1, 120) end
+    -- Cut between characters: half a UTF-8 sequence is not a valid file name on Android.
+    if #text > 120 then text = text:sub(1, 121):gsub("[\192-\255]?[\128-\191]*$", ""):sub(1, 120) end
     return text
 end
 
@@ -360,7 +361,7 @@ function Delivery:downloadBook(book_id, opts)
     if not detail then return nil, err end
     local file = Delivery.pickFile(detail)
     if not file then
-        return nil, Errors.new("not_found", { message = "no readable file for book " .. tostring(book_id) })
+        return nil, Errors.new("unsupported", { message = "This book has no format Potato can open." })
     end
     return self:download({
         book_id = book_id, file = file, book = detail, path = opts.path,
