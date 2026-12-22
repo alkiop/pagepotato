@@ -115,6 +115,23 @@ describe("Margin BookOrbit service against the mock server", function()
         assert.are.equal(0, #assert(svc.requests:poll()).fulfilled)
     end)
 
+    it("joins another reader's request, and leaves it without cancelling it for them", function()
+        local wanted = { provider = "openLibrary", providerId = "OL1", title = "Shared", authors = { "Ann Author" } }
+        local bob = Build.service({ transport = Transport.new(), server = server.url })
+        bob:setCredentials({ api_key = "bok_" .. ("b"):rep(49) })
+        local id = assert(bob.requests:submit(wanted)).request.id
+        assert.is_false(assert(svc.requests:candidateAvailability(wanted)).alreadySubscribed)
+        assert.is_true(assert(svc.requests:submit(wanted)).subscribed)
+        assert.are.equal(1, #assert(svc.requests:list()).items)
+
+        assert(svc.requests:cancel(id))
+        assert.are.equal(0, #assert(svc.requests:list()).items)
+        assert.are.equal("pending", assert(bob.requests:get(id)).status)
+
+        server.control("POST", "requests/" .. id, { status = "downloading" })
+        assert.are.equal("cancelled", assert(bob.requests:cancel(id)).status)
+    end)
+
     it("never sends both credentials on one request", function()
         assert(svc.capabilities:fetch())
         local headers = server.control("GET", "state").last_headers

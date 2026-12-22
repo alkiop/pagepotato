@@ -16,6 +16,8 @@ local function explain(err)
     local kind = err and err.kind
     if err and err.code == "SUBMIT_DESTINATION_REQUIRED" then
         return "BookOrbit doesn't know which library requested books go in. An administrator can choose one in its request settings."
+    elseif err and err.code == "BOOK_REQUEST_NOT_CANCELLABLE" then
+        return "This request is already finished. The next sync shows how it went."
     elseif kind == "forbidden" then
         return "Your BookOrbit account or API key isn't allowed to do this. An administrator can change that."
     elseif kind == "invalid_request" then
@@ -192,13 +194,6 @@ function Store:tapped(item)
     if state == "fulfilled" and item.fulfilled_book_id then
         return app:open(app.books:get(item.fulfilled_book_id)
             or { id = item.fulfilled_book_id, title = item.title, authors = item.authors })
-    elseif state == "pending" then
-        kit.ask(by(item) .. " is waiting for approval.", {
-            { "Cancel request", function()
-                self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
-            end },
-            { "Close" },
-        })
     elseif state == "declined" then
         local reason = item.decisionNote or item.statusReason
         kit.ask((item.status == "failed" and "BookOrbit couldn't get " .. by(item) .. "." or by(item) .. " was declined.") .. (reason and "\n\n" .. reason or ""), {
@@ -208,7 +203,15 @@ function Store:tapped(item)
             { "Close" },
         })
     else
-        kit.ask(by(item) .. " is approved. It downloads to this device once BookOrbit has it.", { { "Close" } })
+        kit.ask(by(item) .. (state == "pending" and " is waiting for approval."
+            or " is approved. It downloads to this device once BookOrbit has it."), {
+            state ~= "fulfilled" and { "Cancel request", function()
+                self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
+            end } or { "Remove from list", function()
+                self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
+            end },
+            { "Close" },
+        })
     end
 end
 

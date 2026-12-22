@@ -446,11 +446,15 @@ function Requests:summary()
     return self.ctx.http:call("GET", "/book-requests/summary", { auth = "key" })
 end
 
---- Cancels the user's own request. Files already imported stay (deleteFiles = false).
+--- Cancels the user's own request, for everyone who joined it, or leaves one they joined.
+-- Files already imported stay (deleteFiles = false).
 function Requests:cancel(id)
     local body, err = self.ctx.http:call("POST", "/book-requests/" .. tostring(id) .. "/cancel", {
         auth = "key", body = { deleteFiles = false },
     })
+    if not body and err.code == "BOOK_REQUEST_ACTION_FORBIDDEN" then
+        body, err = self.ctx.http:call("DELETE", "/book-requests/" .. tostring(id) .. "/subscription", { auth = "key" })
+    end
     if not body then return nil, err end
     return Requests.decorate(body)
 end

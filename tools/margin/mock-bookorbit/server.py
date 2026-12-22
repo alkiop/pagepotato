@@ -157,6 +157,7 @@ class State:
         self.ko = {"progress": {}, "annotations": {}, "inject": {}, "stats": [], "states": [], "sweeps": [],
                    "bulk": [], "last_headers": {}}
         self.requests = {}
+        self.hidden = set()  # (request id, user id)
         self.settings = {}
         self.next_request = 1
         if DEMO:
@@ -231,10 +232,10 @@ class State:
                   "coverUrl": work["cover"] and "/__mock/covers/" + quote(work["title"], safe="")}
         return {k: v for k, v in fields.items() if v is not None}
 
-    def add_request(self, body, status="pending"):
+    def add_request(self, body, status="pending", user=1):
         now = iso(time.time())
         index = body.get("seriesIndex")
-        item = {"id": self.next_request, "userId": 1, "requesterUsername": "ann", "requesterName": "Ann Reader",
+        item = {"id": self.next_request, "userId": user, "requesterUsername": USERS[user][0], "requesterName": USERS[user][1],
                 "mediaKind": body.get("mediaKind", "ebook"), "status": status, "title": body["title"],
                 "authors": body.get("authors") or [], "seriesIndex": int(index) if index is not None else None,
                 "providerKey": body.get("providerKey") or body.get("provider"), "providerId": body.get("providerId"),
@@ -242,7 +243,7 @@ class State:
                 "matchedBookId": None, "targetBookId": None, "statusReason": None, "failureCode": None, "failureMeta": None,
                 "decisionNote": None, "decidedAt": None, "decidedByUserId": None, "decidedByUsername": None, "decidedByName": None,
                 "targetLibraryId": None, "targetLibraryName": None, "targetFolderId": None, "bookDockFileId": None,
-                "selfServe": False, "fulfillerUserId": None, "subscribers": [], "download": None, "dismissed": False,
+                "selfServe": False, "fulfillerUserId": None, "subscribers": [], "download": None,
                 "companionRequestId": None, "createdAt": now, "updatedAt": now}
         for key in ("subtitle", "seriesName", "isbn10", "isbn13", "publishedYear", "language", "coverUrl", "note"):
             item[key] = body.get(key)
@@ -701,12 +702,13 @@ class Handler(BaseHTTPRequestHandler):
             out = []
             for item in body.get("items", []):
                 existing = self.active_request(item)
+                joined = bool(existing) and existing in self.my_requests()
                 owned = next((b["id"] for b in STATE.books.values() if b["title"] == item.get("title")), None)
                 out.append({"ownedBookId": owned, "existingRequestId": existing and existing["id"],
-                            "existingRequestStatus": existing and existing["status"], "alreadySubscribed": bool(existing)})
+                            "existingRequestStatus": existing and existing["status"], "alreadySubscribed": joined})
             return self.send(200, out)
         if path == "/book-requests/summary":
-            statuses = [r["status"] for r in STATE.requests.values() if not r["dismissed"]]
+            statuses = [r["status"] for r in self.my_requests() if not self.hides(r)]
             active = sum(s in ACTIVE_REQUESTS for s in statuses)
             return self.send(200, {"pending": statuses.count("pending"), "active": active, "mine": active,
                                    "mineTotal": len(statuses), "allTotal": len(statuses)})
@@ -717,26 +719,42 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body.get("seriesIndex", 0), int):
                 return self.error(400, "seriesIndex must be an integer number")
             existing = self.active_request(body)
-            return self.send(201, {"request": self.request_json(existing or STATE.add_request(body)), "subscribed": bool(existing)})
+            if existing and existing not in self.my_requests():
+                existing["subscribers"].append({"userId": self.user, "username": username, "name": name})
+            item = existing or STATE.add_request(body, user=self.user)
+            return self.send(201, {"request": self.request_json(item), "subscribed": bool(existing)})
         if path == "/book-requests":
             only(query, {"page", "limit", "status", "mediaKind", "sortBy", "sortDir", "includeDismissed", "q"})
             limit, page = number(query, "limit", 20, 1, 100), number(query, "page", 1)
             q = fold(query.get("q", "").strip())
-            items = [r for r in STATE.requests.values()
-                     if (query.get("includeDismissed") == "true" or not r["dismissed"])
+            items = [r for r in self.my_requests()
+                     if (query.get("includeDismissed") == "true" or not self.hides(r))
                      and query.get("status", r["status"]) == r["status"] and query.get("mediaKind", r["mediaKind"]) == r["mediaKind"]
                      and any(q in fold(t) for t in [r["title"]] + r["authors"])]
             field = choice(query, "sortBy", ("createdAt", "title", "status"), "createdAt")
             items.sort(key=lambda r: (fold(r[field]), r["id"]), reverse=query.get("sortDir", "desc") == "desc")
             start = (page - 1) * limit
             return self.send(200, {"items": [self.request_json(r) for r in items[start:start + limit]], "total": len(items)})
-        m = re.fullmatch(r"/book-requests/(\d+)(/cancel|/dismiss)?", path)
+        m = re.fullmatch(r"/book-requests/(\d+)(/cancel|/dismiss|/subscription)?", path)
         if m and int(m.group(1)) in STATE.requests:
             item = STATE.requests[int(m.group(1))]
+            if item not in self.my_requests():
+                return self.error(403, "You cannot view this book request")
             if m.group(2) == "/cancel":
+                if item["userId"] != self.user:
+                    return self.error(403, "You cannot cancel this book request", "BOOK_REQUEST_ACTION_FORBIDDEN")
+                if item["status"] in ("available", "rejected", "cancelled"):
+                    return self.error(400, "A request that is %s can no longer be cancelled" % item["status"], "BOOK_REQUEST_NOT_CANCELLABLE")
                 item.update(status="cancelled", updatedAt=iso(time.time()))
+            elif m.group(2) == "/subscription":
+                if item["userId"] == self.user:
+                    return self.error(400, "This is your own request, so cancel or hide it rather than leaving it")
+                item["subscribers"] = [s for s in item["subscribers"] if s["userId"] != self.user]
+                return self.send(204)
             elif m.group(2) == "/dismiss":
-                item["dismissed"] = True
+                if item["status"] in ACTIVE_REQUESTS:
+                    return self.error(400, "A request that is %s is still being worked on; cancel it instead" % item["status"])
+                STATE.hidden.add((item["id"], self.user))
             return self.send(200, self.request_json(item))
         return self.error(404, "Not Found")
 
@@ -749,12 +767,20 @@ class Handler(BaseHTTPRequestHandler):
             if r["status"] in ACTIVE_REQUESTS and (same_id or same_work):
                 return r
 
+    def my_requests(self):
+        """The ones this user filed or joined."""
+        return [r for r in STATE.requests.values() if self.user in [r["userId"]] + [s["userId"] for s in r["subscribers"]]]
+
+    def hides(self, item):
+        return (item["id"], self.user) in STATE.hidden
+
     def with_cover(self, item):
         """Turns a mock cover path into a URL on this server."""
         url = item.get("coverUrl")
         return dict(item, coverUrl="http://%s%s" % (self.headers.get("Host"), url)) if url and url.startswith("/") else item
 
-    request_json = with_cover
+    def request_json(self, item):
+        return dict(self.with_cover(item), dismissed=self.hides(item))
 
     def search(self, query):
         if not query.get("title") and not query.get("author") and not query.get("isbn"):
