@@ -4,7 +4,8 @@ Every change to an upstream KOReader file (anything outside `frontend/apps/margi
 
 | File | Change | Reason | Since |
 | --- | --- | --- | --- |
-| *(none yet)* | | | |
+| `reader.lua` | Start `apps/margin/app` when `hooks.active()` and no file or directory argument was given | The shell replaces the file manager as start screen | M2 |
+| `frontend/apps/reader/readerui.lua` | `showFileManager` hands over to `app:onReaderClosed()` when `hooks.active()` | Leaving a book goes to Home | M2 |
 
 Files added by Margin that upstream doesn't have (no rebase conflicts expected):
 

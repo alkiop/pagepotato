@@ -249,6 +249,9 @@ elseif directory then
     local FileManager = require("apps/filemanager/filemanager")
     FileManager:showFiles(directory)
     exit_code = UIManager:run()
+elseif require("apps/margin/hooks").active() then
+    require("apps/margin/app"):start()
+    exit_code = UIManager:run()
 else
     -- Get which file to start with
     local last_file = G_reader_settings:readSetting("lastfile")

@@ -39,7 +39,7 @@ function Adapter.newService(opts)
         fs = fs,
         device_model = Device.model,
         download_dir = opts.download_dir,
-        network = { isOnline = function() return NetworkMgr:isOnline() end },
+        network = { isOnline = function() return NetworkMgr:isConnected() end },
         logger = require("logger"),
     })
 end

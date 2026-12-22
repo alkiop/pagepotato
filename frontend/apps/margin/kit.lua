@@ -1,0 +1,368 @@
+--[[-- The few widgets every screen is made of. See docs/design.md. ]]
+
+local BottomContainer = require("ui/widget/container/bottomcontainer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local ImageWidget = require("ui/widget/imagewidget")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
+local LineWidget = require("ui/widget/linewidget")
+local OverlapGroup = require("ui/widget/overlapgroup")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local theme = require("apps/margin/theme")
+local Input = Device.input
+local Screen = Device.screen
+
+local kit = {}
+
+function kit.face(style)
+    local s = theme.style[style]
+    return Font:getFace(s[1], s[2])
+end
+
+--- One line, truncated to width with an ellipsis.
+function kit.text(str, style, opts)
+    opts = opts or {}
+    return TextWidget:new{
+        text = str, face = kit.face(style), max_width = opts.width,
+        fgcolor = opts.color or theme.black,
+    }
+end
+
+--- Wrapped text, cut to opts.lines with an ellipsis.
+function kit.para(str, style, width, opts)
+    opts = opts or {}
+    local args = {
+        text = str, face = kit.face(style), width = width, alignment = opts.align or "left",
+        fgcolor = opts.color or theme.black, line_height = opts.leading or 0.25,
+    }
+    local box = TextBoxWidget:new(args)
+    if opts.lines and #box.vertical_string_list > opts.lines then
+        args.height = opts.lines * box:getLineHeight()
+        args.height_overflow_show_ellipsis = true
+        box:free()
+        box = TextBoxWidget:new(args)
+    end
+    return box
+end
+
+function kit.icon(name, size, opts)
+    size = size or theme.u(20)
+    return ImageWidget:new{
+        file = theme.dir .. "icons/" .. name .. ".svg", width = size, height = size,
+        alpha = true, is_icon = true, dim = opts and opts.dim,
+    }
+end
+
+function kit.v(size) return VerticalSpan:new{ width = theme.gap[size] or size } end
+function kit.h(size) return HorizontalSpan:new{ width = theme.gap[size] or size } end
+
+function kit.col(items) items.align = items.align or "left"; return VerticalGroup:new(items) end
+function kit.row(items) items.align = items.align or "center"; return HorizontalGroup:new(items) end
+
+function kit.rule(width, color, thickness)
+    return LineWidget:new{
+        background = color or theme.rule,
+        dimen = Geom:new{ w = width, h = thickness or theme.hairline },
+    }
+end
+
+--- Left and right content on one line of the given width.
+function kit.spread(width, left, right, height)
+    height = height or math.max(left:getSize().h, right:getSize().h)
+    local dimen = Geom:new{ w = width, h = height }
+    return OverlapGroup:new{
+        dimen = dimen:copy(),
+        LeftContainer:new{ dimen = dimen:copy(), left },
+        require("ui/widget/container/rightcontainer"):new{ dimen = dimen:copy(), right },
+    }
+end
+
+local Tappable = InputContainer:extend{}
+
+function Tappable:init()
+    local size = self[1]:getSize()
+    self.dimen = Geom:new{ w = size.w, h = size.h }
+    local function range() return self.dimen end
+    if self.on_tap then self.ges_events.Tap = { GestureRange:new{ ges = "tap", range = range } } end
+    if self.on_hold then self.ges_events.Hold = { GestureRange:new{ ges = "hold", range = range } } end
+end
+function Tappable:onTap(_, ges) self.on_tap(ges, self.dimen); return true end
+function Tappable:onHold() self.on_hold(); return true end
+
+function kit.tap(widget, on_tap, on_hold)
+    return Tappable:new{ on_tap = on_tap, on_hold = on_hold, widget }
+end
+
+--- A small mark in a full-size touch area.
+function kit.target(widget, on_tap, width)
+    local size = widget:getSize()
+    return kit.tap(CenterContainer:new{
+        dimen = Geom:new{ w = width or math.max(size.w, theme.touch), h = math.max(size.h, theme.touch) },
+        widget,
+    }, on_tap)
+end
+
+--- The primary action: solid black, one per screen.
+function kit.button(label, on_tap, width)
+    local text = kit.text(label, "strong", { color = theme.white, width = width })
+    return kit.tap(FrameContainer:new{
+        background = theme.black, bordersize = 0, padding = 0,
+        CenterContainer:new{
+            dimen = Geom:new{ w = width or text:getSize().w + 2 * theme.gap.l, h = theme.touch },
+            text,
+        },
+    }, on_tap)
+end
+
+--- A label left, a value or widget right, hairline below. The settings row.
+function kit.item(width, label, value, on_tap)
+    if type(value) == "string" then
+        value = kit.text(value, "body", { color = theme.secondary, width = math.floor(width * 0.55) })
+    end
+    value = value or kit.h(0)
+    if type(label) == "string" then
+        label = kit.text(label, "body", { width = width - value:getSize().w - theme.gap.m })
+    end
+    local height = math.max(theme.u(50), label:getSize().h + 2 * theme.gap.s)
+    local widget = kit.col{ kit.spread(width, label, value, height), kit.rule(width) }
+    return on_tap and kit.tap(widget, on_tap) or widget
+end
+
+function kit.progress(width, fraction)
+    local height = theme.u(3)
+    local done = math.floor(width * math.max(0, math.min(1, fraction or 0)))
+    return kit.row{
+        kit.rule(done, theme.black, height),
+        kit.rule(width - done, theme.rule, height),
+    }
+end
+
+--- Cover art fitted to the bottom left of w x h, or a typographic stand-in.
+function kit.cover(book, path, w, h)
+    local line = theme.hairline
+    local inner_w, inner_h = w - 2 * line, h - 2 * line
+    local art
+    if path then
+        art = ImageWidget:new{ file = path, width = inner_w, height = inner_h, stretch_limit_percentage = 12 }
+        if not pcall(art.getSize, art) then art = nil end
+    end
+    if not art then
+        local pad = math.floor(w * 0.09)
+        local style = w > theme.u(130) and "book_l" or "prose"
+        art = FrameContainer:new{
+            bordersize = 0, padding = 0, background = theme.white,
+            CenterContainer:new{
+                dimen = Geom:new{ w = inner_w, h = inner_h },
+                kit.col{
+                    align = "center",
+                    kit.para(book.title or "", style, inner_w - 2 * pad, { lines = 4, align = "center" }),
+                    kit.v("s"),
+                    kit.para(table.concat(book.authors or {}, ", "), "small", inner_w - 2 * pad,
+                        { lines = 2, align = "center", color = theme.secondary }),
+                },
+            },
+        }
+    end
+    local framed = FrameContainer:new{ bordersize = line, color = theme.border, padding = 0, margin = 0, art }
+    return BottomContainer:new{ dimen = Geom:new{ w = w, h = h }, LeftContainer:new{
+        dimen = Geom:new{ w = w, h = framed:getSize().h }, framed,
+    } }
+end
+
+--- Full-screen base. Subclasses implement build(width, height) -> widget for
+-- the content area and call self:update() when their data changes.
+-- `tab` puts the tab bar at the bottom; `title` with no tab adds a back bar.
+kit.Screen = InputContainer:extend{ covers_fullscreen = true }
+
+function kit.Screen:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    self.ges_events.Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } }
+    if Device:hasKeys() then
+        self.key_events.NextPage = { { Input.group.PgFwd } }
+        self.key_events.PrevPage = { { Input.group.PgBack } }
+        self.key_events.Back = { { Input.group.Back } }
+    end
+    if self.setup then self:setup() end
+    self:layout()
+end
+
+function kit.Screen:layout()
+    local inner = self.dimen.w - 2 * theme.margin
+    local head, foot = kit.v(0), kit.v(0)
+    if self.tab then
+        foot = kit.tabs(self.dimen.w, self.tab)
+    else
+        head = kit.col{
+            kit.row{
+                kit.tap(LeftContainer:new{ dimen = Geom:new{ w = theme.touch, h = theme.u(56) }, kit.icon("back") },
+                    function() self:onBack() end),
+                kit.text(self.title or "", "book_m", { width = inner - theme.touch }),
+            },
+        }
+    end
+    local height = self.dimen.h - head:getSize().h - foot:getSize().h
+    local content = self:build(inner, height)
+    if self[1] then self[1]:free() end
+    self[1] = FrameContainer:new{
+        background = theme.white, bordersize = 0, padding = 0, margin = 0,
+        dimen = self.dimen:copy(), width = self.dimen.w, height = self.dimen.h,
+        kit.col{
+            kit.row{ kit.h(theme.margin), head },
+            require("ui/widget/container/topcontainer"):new{
+                dimen = Geom:new{ w = self.dimen.w, h = height },
+                kit.row{ align = "top", kit.h(theme.margin), content },
+            },
+            foot,
+        },
+    }
+end
+
+function kit.Screen:update(refresh)
+    self:layout()
+    UIManager:setDirty(self, refresh or "ui")
+end
+
+function kit.Screen:onShow() UIManager:setDirty(self, self.tab and "full" or "flashui"); return true end
+function kit.Screen:onNextPage() if self.turn then self:turn(1) end; return true end
+function kit.Screen:onPrevPage() if self.turn then self:turn(-1) end; return true end
+function kit.Screen:onSwipe(_, ges)
+    if ges.direction == "west" then self:onNextPage()
+    elseif ges.direction == "east" then self:onPrevPage() end
+    return true
+end
+function kit.Screen:onBack()
+    require("apps/margin/app"):back()
+    return true
+end
+
+kit.TABS = { { "home", "Home" }, { "library", "Library" }, { "requests", "Requests" }, { "settings", "Settings" } }
+
+function kit.tabs(width, active)
+    local cell, height, bar = math.floor(width / #kit.TABS), theme.u(56), theme.u(3)
+    local row = kit.row{}
+    for _, tab in ipairs(kit.TABS) do
+        local on = tab[1] == active
+        local text = kit.text(tab[2], on and "strong" or "body", { color = on and theme.black or theme.secondary })
+        table.insert(row, kit.tap(kit.col{
+            align = "center",
+            kit.rule(text:getSize().w, on and theme.black or theme.white, bar),
+            CenterContainer:new{ dimen = Geom:new{ w = cell, h = height - bar }, text },
+        }, function()
+            if not on then require("apps/margin/app"):go(tab[1]) end
+        end))
+    end
+    return kit.col{ kit.rule(width), row }
+end
+
+--- Prev / "3 of 12" / next. Nothing when there is one page.
+function kit.pager(width, page, pages, turn)
+    if pages <= 1 then return kit.v(theme.touch) end
+    local dimen = Geom:new{ w = math.floor(width / 3), h = theme.touch }
+    local function side(label, enabled, step, Container)
+        return kit.tap(Container:new{ dimen = dimen:copy(),
+            kit.text(label, "small", { color = enabled and theme.black or theme.border }) },
+            function() if enabled then turn(step) end end)
+    end
+    return kit.row{
+        side("Previous", page > 1, -1, LeftContainer),
+        CenterContainer:new{ dimen = dimen:copy(), kit.text(page .. " of " .. pages, "small", { color = theme.secondary }) },
+        side("Next", page < pages, 1, require("ui/widget/container/rightcontainer")),
+    }
+end
+
+--- A sheet from the bottom edge. build(width) returns the content.
+local Sheet = InputContainer:extend{}
+
+function Sheet:init()
+    self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
+    self.ges_events.TapClose = { GestureRange:new{ ges = "tap", range = self.dimen } }
+    if Device:hasKeys() then self.key_events.Close = { { Input.group.Back } } end
+    self:layout()
+end
+function Sheet:layout()
+    local width = self.dimen.w
+    if self.frame then self.frame:free() end
+    self.frame = FrameContainer:new{
+        background = theme.white, bordersize = 0, padding = 0, margin = 0,
+        kit.col{
+            kit.rule(width, theme.black, theme.u(1)),
+            kit.v("l"),
+            kit.row{ kit.h(theme.margin), self.build(width - 2 * theme.margin, self), kit.h(theme.margin) },
+            kit.v("l"),
+        },
+    }
+    self[1] = BottomContainer:new{ dimen = self.dimen, self.frame }
+end
+function Sheet:update()
+    local before = self.frame.dimen
+    self:layout()
+    UIManager:setDirty(self.below or self, function()
+        return "ui", before and before:combine(self.frame.dimen) or self.frame.dimen
+    end)
+    UIManager:setDirty(self, "ui")
+end
+function Sheet:onShow() UIManager:setDirty(self, function() return "ui", self.frame.dimen end); return true end
+function Sheet:onCloseWidget() UIManager:setDirty(nil, function() return "ui", self.frame.dimen end) end
+function Sheet:onTapClose(_, ges)
+    if ges.pos:notIntersectWith(self.frame.dimen) then self:onClose() end
+    return true
+end
+function Sheet:onClose()
+    UIManager:close(self)
+    if self.on_close then self.on_close() end
+    return true
+end
+
+function kit.sheet(build, on_close)
+    local sheet = Sheet:new{ build = build, on_close = on_close }
+    UIManager:show(sheet)
+    return sheet
+end
+
+--- A sentence and up to two words. actions = { { label, fn }, ... }, primary last.
+function kit.ask(message, actions)
+    return kit.sheet(function(width, sheet)
+        local buttons = kit.row{}
+        for i, action in ipairs(actions) do
+            local function run()
+                sheet:onClose()
+                if action[2] then action[2]() end
+            end
+            if i > 1 then table.insert(buttons, kit.h("l")) end
+            table.insert(buttons, i == #actions and kit.button(action[1], run)
+                or kit.target(kit.text(action[1], "body"), run))
+        end
+        return kit.col{
+            kit.para(message, "body", width), kit.v("l"),
+            kit.spread(width, kit.h(0), buttons),
+        }
+    end)
+end
+
+--- Static "work is happening" line; returns set(text) and close().
+function kit.busy(message)
+    local box
+    local function show(text)
+        local old = box
+        box = Sheet:new{ build = function(width) return kit.para(text, "body", width) end }
+        box.onTapClose = function() return true end
+        UIManager:show(box)
+        if old then UIManager:close(old) end
+        UIManager:forceRePaint()
+    end
+    show(message)
+    return show, function() UIManager:close(box) end
+end
+
+return kit

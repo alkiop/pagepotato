@@ -579,6 +579,7 @@ function ReaderUI:getLastDirFile(to_file_browser)
 end
 
 function ReaderUI:showFileManager(file, selected_files)
+    if require("apps/margin/hooks").active() then return require("apps/margin/app"):onReaderClosed() end
     local last_dir, last_file
     if file then
         last_dir = util.splitFilePathName(file)
