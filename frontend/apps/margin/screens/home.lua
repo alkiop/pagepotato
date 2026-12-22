@@ -108,8 +108,8 @@ function Home:build(width, height)
             function() app:open(book) end, function() details(book) end))
     end
     if #books == 0 then
-        table.insert(row, kit.para(self.shelf == "want" and "Books you mark as want to read in BookOrbit show up here after a sync."
-            or "New books in your library show up here after a sync.", "prose", width, { color = theme.secondary }))
+        table.insert(row, kit.para(self.shelf == "want" and "Books you mark as want to read in BookOrbit show up here."
+            or "New books in your library show up here.", "prose", width, { color = theme.secondary }))
     end
 
     local all = #books == 0 and kit.h(0) or kit.target(kit.row{ kit.text("See all", "body"), kit.h("xs"), kit.icon("forward", theme.u(14)) }, function()

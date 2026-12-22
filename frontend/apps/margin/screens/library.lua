@@ -28,7 +28,7 @@ local EMPTY = {
     device = { "One potato, no books.", "Open a book and it downloads to this device." },
     cloud = { "Nothing left to download.", "Every book in your library is on this device." },
     finished = { "Nothing finished yet. No hurry.", "Books you finish are kept here." },
-    lists = { "No collections or series.", "Collections you make in BookOrbit show up here after a sync." },
+    lists = { "No collections or series.", "Collections you make in BookOrbit show up here." },
 }
 
 local function named(options, id)
@@ -215,7 +215,7 @@ function Library.vacant(width, height)
     end
     local err = app.sync_error or not NetworkMgr:isConnected() and { kind = "network" }
     return kit.empty(width, height, err and "No books here yet." or "Just a potato so far.", {
-        note = err and app.explain(err) or "Books you add in BookOrbit show up here after a sync.",
+        note = err and app.explain(err) or "Books you add in BookOrbit show up here.",
         button = { err and "Try again" or "Sync now", function() app:sync("manual") end },
     })
 end

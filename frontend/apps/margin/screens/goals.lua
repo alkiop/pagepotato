@@ -181,6 +181,13 @@ end
 
 function Goals:build(width, height)
     local data = self.data
+    if not data.goal and data.daily_goal == app.service.goals.DAILY_MINUTES and data.finished + data.year_minutes + data.longest == 0
+            and (not data.achievements or data.achievements.earned == 0) then
+        return kit.empty(width, height, "No goals. The potato approves.", {
+            note = "Choose minutes a day or books a year, and your reading is counted here.",
+            button = { "Set a goal", function() self:edit() end },
+        })
+    end
     local top = kit.col{ kit.v("s"), streakCard(data, width), kit.v("m"), yearGoal(data, width), kit.v("m") }
     local foot = kit.col{ kit.v("m"), data.achievements and achievements(data.achievements, width) or kit.v(0), kit.v("m") }
     if data.goal then app.books:fetchCovers(data.shelf, function() self:update() end) end

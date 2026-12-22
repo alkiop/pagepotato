@@ -145,8 +145,12 @@ function Tappable:init()
     if self.on_tap then self.ges_events.Tap = { GestureRange:new{ ges = "tap", range = range } } end
     if self.on_hold then self.ges_events.Hold = { GestureRange:new{ ges = "hold", range = range } } end
 end
-function Tappable:onTap(_, ges) self.on_tap(ges, self.dimen); return true end
-function Tappable:onHold(_, ges) self.on_hold(ges, self.dimen); return true end
+function Tappable:onTap(_, ges)
+    if self.on_tap then self.on_tap(ges, self.dimen) return true end
+end
+function Tappable:onHold(_, ges)
+    if self.on_hold then self.on_hold(ges, self.dimen) return true end
+end
 
 -- Never put one inside another: the outer one's gestures reach the inner one.
 function kit.tap(widget, on_tap, on_hold)
@@ -384,7 +388,7 @@ function kit.Screen:tickClock()
     self.tick = function()
         if UIManager:getTopmostVisibleWidget() == self and not require("apps/margin/app").asleep then
             self:layout()
-            UIManager:setDirty(self, function() return "ui", self.head.dimen end)
+            UIManager:setDirty(self, "ui", Geom:new{ x = 0, y = 0, w = self.dimen.w, h = theme.top + self.head:getSize().h })
         end
         UIManager:scheduleIn(61 - tonumber(os.date("%S")), self.tick)
     end
