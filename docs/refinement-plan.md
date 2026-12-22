@@ -1,8 +1,8 @@
 # Refinement plan
 
-From Prannoy's notes on the first test build (2026-12-22). Status: **plan only, nothing built.** The polish (part 3) waits for approval of the mockups: "Potato polish mockups", https://claude.ai/artifact/UY56uARqkq7HSJaMvzpL7L (private to Prannoy).
+From Prannoy's notes on the first test build (2026-12-22). Status: **approved and being built** (2026-12-22, overnight). Mockups: "Potato polish mockups", https://claude.ai/artifact/UY56uARqkq7HSJaMvzpL7L (private to Prannoy).
 
-The screens discussed here are on `claude/clever-lamport-qxqpzk`, not yet on `master`. Work starts from that branch.
+Built on `claude/kind-meitner-07ncaz`, which includes `claude/clever-lamport-qxqpzk`.
 
 ## The notes
 
@@ -81,17 +81,32 @@ Greets by first name and shows real covers. Loading text changes in place; nothi
 
 Then the same rules for Goals, Book details, Requests and Copies, and for empty, offline and error states. `docs/design.md` is updated with each screen.
 
-## Order and checks
+## Who builds what
 
-1. **Setup and spacing.** Teach the mock server login, keys, credentials and the package; unit specs for every case in 1.2 and 1.3; then one real sign-in on Prannoy's server. Test APK.
-2. **Home and Library.** Before and after screenshots, with long titles, no covers and an empty library.
-3. **Store, Settings, reader.** Same.
-4. **Fixes from the device.** Flashing, ghosting, touch targets, colour on Kaleido.
+Rule for all of it (the "ponytail" rule Prannoy asked for): the smallest change that fully does the job. Reuse `kit.lua`; no new options, settings or layers; never cut validation, error handling, security or touch target size.
 
-`CLAUDE.md` sections 4 and 13 describe the old wizard and change with step 1. The frontlight fix is being made separately and has to be merged before the first test APK.
+| Part | Owns | Done when |
+| --- | --- | --- |
+| 0. Groundwork (done) | `theme.top`, title style, launcher frontlight fix (pagepotato-launcher PR 1) | every screen has the space |
+| A. Sign-in service | `account.lua`, `bookorbit/auth.lua`, `http.lua`, mock server, specs, `bookorbit-api.md` | a spec for every row of the table in 1.2 and for both files in 1.3 |
+| B. Setup | `setup.lua`, `signin.lua`, `checklist.lua`, `potato.svg` | Welcome to library with one login or one file; every failure has a sentence |
+| C. Home, Library, Book details, Goals | those four screens | match the mockups; hold up with long titles, no covers, empty library |
+| D. Store, Settings, reader | those screens, `requests` views, `quick.lua` | same |
+| E. Integration | merges, `design.md`, `CLAUDE.md` 4 and 13, lint, specs, emulator walk through every screen | all green |
+| F. Device | the agent on Prannoy's Mac, over adb | APK installed over the old one with `install -r`; screenshots; faults fixed and rebuilt |
 
-## Open questions
+A to D run at the same time in separate worktrees; E merges them. F repeats until nothing is left worth fixing.
 
-- Should Want to read keep a place of its own on Home?
-- Should the potato character also appear on empty screens, or only in setup?
-- Where does the potato come from? The mockup redraws a picture Prannoy supplied, with a book added. Confirm it may be used, or change the design, before the art goes in this public repo or a release.
+**Never overnight:** uninstalling or clearing the app, signing the reader out, publishing a release, merging to `master`, changing anything on the BookOrbit server beyond what reading does.
+
+## Tone: slightly goofy
+
+The app stays calm and exact; the potato is where the joke lives. It appears where a page would otherwise be empty: Welcome, an empty library, no requests, no goals, nothing found, offline with nothing to show, all device steps done. One dry line each, always with the plain fact and what to do next. Never in an error that costs the reader something, never over content, never while reading, at most one per screen. No exclamation marks. Still, never animated.
+
+The potato is our own drawing (`icons/potato.svg`), with the deadpan face Prannoy liked. His reference picture is of unknown origin and stays out of this public repository.
+
+## Decided overnight, easy to change
+
+- Want to read shares Home's shelf with Recently added, as in the mockup.
+- The potato also appears on empty screens.
+- One real sign-in on Prannoy's server is still to be done by him: nobody else has his password.

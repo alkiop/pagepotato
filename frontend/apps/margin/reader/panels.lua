@@ -90,7 +90,7 @@ local function toolbar(reader, layer, width)
     local function slack(word) return math.floor((cell - kit.text(word, "small"):getSize().w) / 2) end
     local left, right = theme.margin - slack("Back"), theme.margin - slack("Bookmark")
     return kit.col{
-        kit.v("s"),
+        kit.v(theme.top - theme.gap.s), -- the actions bring the rest
         kit.row{ kit.h(left), back, kit.h(width - left - right - cell - tools:getSize().w), tools, kit.h(right) },
         kit.v("xs"),
     }

@@ -38,6 +38,7 @@ return {
     maroon_tint = Blitbuffer.ColorRGB32(0xEC, 0xD9, 0xDC, 0xFF),
     brown = Blitbuffer.ColorRGB32(0x94, 0x76, 0x66, 0xFF),
     margin = u(32),
+    top = u(30), -- the same air above a page as beside it, once the title's own leading is counted
     hairline = math.max(1, u(0.5)),
     touch = u(44),
     gap = { xs = u(4), s = u(8), m = u(16), l = u(28), xl = u(48) },

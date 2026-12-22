@@ -129,7 +129,6 @@ end
 function Setup:build(width, height)
     local step = self.steps[self.step]
     local head = kit.col{
-        kit.v("l"),
         kit.text("Step " .. self.step .. " of " .. #self.steps, "small", { color = theme.secondary }), kit.v("xs"),
         kit.text(step.title, "title"), kit.v("l"),
     }

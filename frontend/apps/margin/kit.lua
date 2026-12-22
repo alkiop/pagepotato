@@ -393,10 +393,11 @@ function kit.Screen:layout()
             kit.row{
                 kit.tap(LeftContainer:new{ dimen = Geom:new{ w = theme.touch, h = theme.u(56) }, kit.icon("back") },
                     function() self:onBack() end),
-                kit.text(self.title or "", "book_m", { width = inner - theme.touch }),
+                kit.text(self.title or "", "title", { width = inner - theme.touch }),
             },
         }
     end
+    head = kit.col{ kit.v(theme.top), head }
     local height = self.dimen.h - head:getSize().h - foot:getSize().h
     local content = self:build(inner, height)
     if self[1] then self[1]:free() end
@@ -493,7 +494,7 @@ function kit.header(screen, width)
         kit.text(screen.heading and screen:heading() or screen.title, "title", { width = room }),
         kit.text(screen.subtitle and screen:subtitle() or kit.today(), "small", { width = room }),
     }
-    screen.head = kit.spread(width, left, right, theme.u(76))
+    screen.head = kit.spread(width, left, right, theme.u(64))
     return screen.head
 end
 
