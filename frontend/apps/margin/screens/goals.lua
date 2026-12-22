@@ -184,7 +184,8 @@ function Goals:build(width, height)
     local top = kit.col{ kit.v("s"), streakCard(data, width), kit.v("m"), yearGoal(data, width), kit.v("m") }
     local foot = kit.col{ kit.v("m"), data.achievements and achievements(data.achievements, width) or kit.v(0), kit.v("m") }
     if data.goal then app.books:fetchCovers(data.shelf, function() self:update() end) end
-    return kit.col{ top, timeRead(data, width, height - top:getSize().h - foot:getSize().h), foot }
+    local room = height - top:getSize().h - foot:getSize().h
+    return kit.col{ top, timeRead(data, width, math.min(room, theme.u(220))), foot }
 end
 
 function Goals:edit()
