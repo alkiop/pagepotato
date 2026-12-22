@@ -9,7 +9,8 @@ Things the caller should know (details in docs/system-access.md):
 - wifi.connect() returning true means Android accepted the network, not that it
   is connected: poll wifi.current(). A wrong password never shows up as an error
   here, the network just doesn't become current; forget() it before retrying.
-- wifi.forget() and `saved` only cover networks added by this app.
+- wifi.forget() only works for networks added by this app. `saved` can also be true
+  for networks saved in Android's settings: those connect without a password.
 - wifi scanning and names need permissions.has("location") and locationEnabled().
 - permissions.request(), requestHome() and openSettings() return as soon as the
   system screen is opened: check has()/isDefaultHome() again on the Resume event.
@@ -89,7 +90,7 @@ else
             return nil, "This network is not in range."
         end,
         wifiForget = function(ssid)
-            if not saved[ssid] then return nil, "Only networks added in Potato can be forgotten here." end
+            if not saved[ssid] then return nil, "This network is not saved." end
             saved[ssid] = nil
             if current == ssid then current = nil end
             return true

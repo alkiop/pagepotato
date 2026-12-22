@@ -136,14 +136,14 @@ check "wifi on" true "$(lua 'system.wifi.setEnabled(true)')"
 sleep 15
 check "wifi is on" true "$(lua 'system.wifi.isEnabled()')"
 note "INFO after toggling: $(lua 'system.wifi.current()')"
-check "forget a network Potato did not add" 'nil "Only networks added.*"' "$(lua 'system.wifi.forget("AndroidWifi")')"
+check "forget a network Potato did not add" 'nil "Android only lets Potato forget.*"' "$(lua 'system.wifi.forget("AndroidWifi")')"
 check "connect" true "$(lua 'system.wifi.connect("AndroidWifi")')"
 sleep 15
 check "connected" '\{"ssid":"AndroidWifi"\}' "$(lua 'system.wifi.current()')"
 check "short password" 'nil ".*at least 8.*"' "$(lua 'system.wifi.connect("Potato test", "short")')"
 check "connect out of range (accepted, saved)" true "$(lua 'system.wifi.connect("Potato test", "longenough")')"
 check "forget it" true "$(lua 'system.wifi.forget("Potato test")')"
-check "forget it twice" 'nil "Only networks added.*"' "$(lua 'system.wifi.forget("Potato test")')"
+check "forget it twice" 'nil "This network is not saved."' "$(lua 'system.wifi.forget("Potato test")')"
 
 # Settings screens. Home brings Potato back only once it is the home app.
 for kind in location home apps main; do
@@ -171,21 +171,30 @@ shot 04-request-home
 adb shell input keyevent BACK
 sleep 1
 
-# Home button.
+check "same process so far" "${pid}" "$(adb shell pidof "${PKG}" | tr -d '\r')"
+
+# Home button. Potato was started as an ordinary app, so the first press makes
+# Android start it again as the home app; from then on Lua hears every press.
 adb shell cmd role add-role-holder android.app.role.HOME "${PKG}"
 sleep 2
 adb shell am start -n "${ACTIVITY}" >/dev/null
 sleep 2
 check "default home after" true "$(lua 'system.isDefaultHome()')"
-adb shell rm -f "${DATA}/home-pressed"
-adb shell am start -a android.settings.SETTINGS >/dev/null
-sleep 3
-adb shell input keyevent HOME
-sleep 4
+for press in first second; do
+    adb shell rm -f "${DATA}/home-pressed"
+    adb shell am start -a android.settings.SETTINGS >/dev/null
+    sleep 3
+    adb shell input keyevent HOME
+    sleep 4
+    wait_for_app
+    check "app answers after the ${press} Home press" 0 $?
+    check "one activity after the ${press} Home press" 1 \
+        "$(adb shell dumpsys activity activities | grep -c "Hist .*${PKG}/")"
+done
+grep -E "MainActivity.*(onNewIntent|replacing|onDestroy)|ActivityTaskManager.*START.*${PKG}" "${OUT}/logcat.txt" | tail -12
 check "Home button opens Potato" ".*${PKG}.*" "$(focus)"
 check "Lua sees HomePressed" yes "$(adb shell "[ -f ${DATA}/home-pressed ] && echo yes" | tr -d '\r')"
 shot 05-after-home
-check "same process throughout" "${pid}" "$(adb shell pidof "${PKG}" | tr -d '\r')"
 
 # Coexistence and leaks.
 check "no /sdcard/koreader" none "$(adb shell '[ -e /sdcard/koreader ] || echo none' | tr -d '\r')"

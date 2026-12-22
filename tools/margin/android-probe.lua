@@ -17,10 +17,11 @@ end
 local function evaluate(source)
     local chunk, err = loadstring("local system = ...; return " .. source)
     if not chunk then return "SYNTAX " .. err end
-    local results = { pcall(chunk, require("apps/margin/system")) }
+    local function pack(...) return { n = select("#", ...), ... } end
+    local results = pack(pcall(chunk, require("apps/margin/system")))
     if not results[1] then return "ERROR " .. tostring(results[2]) end
     local parts = {}
-    for i = 2, math.max(2, table.maxn(results)) do
+    for i = 2, math.max(2, results.n) do
         parts[i - 1] = results[i] == nil and "nil" or Json.encode(results[i])
     end
     return table.concat(parts, " ")
