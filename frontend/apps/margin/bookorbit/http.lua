@@ -17,7 +17,7 @@ contract is small:
 With a sink the body is streamed and `body` is not returned; a sink that returns
 nil, err stops the transfer.
 
-This module adds the base URL, the two BookOrbit auth schemes, JSON, redirect
+This module adds the base URL, the BookOrbit auth schemes, JSON, redirect
 handling (same host only, like the official plugin) and typed errors.
 ]]
 
@@ -61,9 +61,12 @@ end
 
 --- Builds the headers for one auth scheme. Returns nil, Error when the
 -- credential is missing. Never logs the values.
-function Http:authHeaders(auth, creds)
+function Http:authHeaders(auth, creds, token)
     local headers = {}
-    if auth == "key" then
+    if auth == "session" then
+        assert(token, "session requests need a token")
+        headers["authorization"] = "Bearer " .. token
+    elseif auth == "key" then
         if not creds.api_key or creds.api_key == "" then
             return nil, Errors.new("not_configured", { message = "API key missing" })
         end
@@ -81,7 +84,7 @@ end
 
 --- Performs one request.
 -- opts: method, path (relative to /api/v1), query, body (table, sent as JSON),
--- auth ("key" | "ko" | "none"), headers, sink, timeout, raw (keep the body as
+-- auth ("key" | "ko" | "none" | "session" with token), headers, sink, timeout, raw (keep the body as
 -- a string), accept_status (extra non-2xx statuses treated as success, e.g. {304}).
 -- Returns { status, headers, body } or nil, Error.
 function Http:request(opts)
@@ -92,7 +95,7 @@ function Http:request(opts)
     local method = opts.method or "GET"
     local auth = opts.auth or "ko"
 
-    local headers, auth_err = self:authHeaders(auth, creds)
+    local headers, auth_err = self:authHeaders(auth, creds, opts.token)
     if not headers then return nil, auth_err end
     headers["accept"] = opts.accept or "application/json"
     if self.user_agent then headers["user-agent"] = self.user_agent end
@@ -164,7 +167,7 @@ function Http:finish(status, response, opts, auth)
     if opts.sink or opts.raw then
         return { status = status, headers = response.headers or {}, body = raw }
     end
-    if raw == nil or raw == "" then
+    if raw == nil or raw == "" or raw == "null" then
         return { status = status, headers = response.headers or {}, body = {} }
     end
     local decoded, decode_err = self.json:decode(raw)

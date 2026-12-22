@@ -61,8 +61,9 @@ function App:settingUp() return self.service.store:ns("setup").pending == true e
 
 function App:isMetered() return system.isMetered() == true end
 
+--- Without an API key (signed in with BookOrbit's plugin file) everything works but requests.
 function App:signedIn()
-    return self.service.config:serverUrl() and self.service.config:hasKey() and self.service.config:hasKoreaderLogin()
+    return self.service.config:serverUrl() and self.service.config:hasKoreaderLogin()
 end
 
 --- Replaces everything with a tab root. The new screen goes up before the old
@@ -132,6 +133,10 @@ function App.explain(err)
     if kind == "network" or kind == "timeout" then return "Can't reach your library. Check Wi-Fi, then try again." end
     if err and err.code == "API_KEY_READ_ONLY" then
         return "Your API key can only read. In BookOrbit, make one with Read and write access and the book requests permission, then enter it in Settings, Account."
+    end
+    if kind == "not_configured" then return "This needs your BookOrbit account. Sign in with it in Settings, Account." end
+    if kind == "forbidden" and (err.message or ""):find("book_request_access", 1, true) then
+        return "Your BookOrbit account isn't allowed to request books. Ask whoever runs your library to allow it."
     end
     if kind == "auth" or kind == "api_key" or kind == "forbidden" then
         return "BookOrbit didn't accept your sign-in. Check it in Settings, Account."
