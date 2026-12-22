@@ -597,7 +597,7 @@ local PARTICLES = { le = true, la = true, de = true, du = true, da = true, di = 
 
 --- "Ursula K. Le Guin" gives "Le Guin".
 function kit.surname(name)
-    local rest, surname = name:match("^(.-)(%S*)$")
+    local rest, surname = name:match("^(.-)(%S*)%s*$")
     while true do
         local before, word = rest:match("^(.-)(%S+)%s*$")
         if not word or not PARTICLES[word:lower()] then return surname end
