@@ -64,14 +64,26 @@ end
 
 local Results = kit.Screen:extend{ page = 1, live = true, turn = turn }
 
---- results: Requests.group's, marked by checkGroups. partial: a source didn't answer.
+local find
+
+--- by: "title", "author" or "isbn". results: Requests.group's, marked by checkGroups. partial: a source didn't answer.
 -- unchecked: BookOrbit couldn't say what the library has.
 function Results:build(width, height)
+    local other = self.by == "title" and "author" or "title"
+    local head = self.by == "isbn" and kit.v(0) or kit.section(width, "By " .. self.by, "Search " .. other .. "s", function()
+        for key, value in pairs(find(self.query, other) or {}) do self[key] = value end
+        self.page = 1
+        self:update()
+    end)
     if #self.results == 0 then
-        return kit.col{ kit.v("l"), kit.para(self.partial and "Some book sources didn't answer. Try again in a few minutes." or "BookOrbit found nothing for " .. self.title .. ". Try the full title, or the ISBN.", "prose", width) }
+        return kit.col{ head, kit.v("l"), kit.para(self.partial and "Some book sources didn't answer. Try again in a few minutes."
+            or self.by == "isbn" and "BookOrbit found nothing for this ISBN. Try the title."
+            or self.by == "author" and "Nothing by this author. Try the last name alone."
+            or "Nothing with this title. Type only the title, without the author. If this is an author's name, search authors.", "prose", width) }
     end
+    height = height - head:getSize().h
     local foot = self.partial and kit.note(width, "Some sources didn't answer, so this may not be everything.") or kit.v(0)
-    return kit.col{ pagedRows(self, self.results, width, height - foot:getSize().h, function(result, row_h)
+    return kit.col{ head, pagedRows(self, self.results, width, height - foot:getSize().h, function(result, row_h)
         local book = result.candidate
         local subtitle = table.concat(book.authors or {}, ", ")
         if book.publishedYear then subtitle = subtitle .. (subtitle ~= "" and ", " or "") .. book.publishedYear end
@@ -128,21 +140,27 @@ function Results:confirm(result)
     end)
 end
 
-local function search(query)
+--- What Results shows, or nil after telling the reader what went wrong.
+function find(query, field)
     local results, err = app:busy("Searching for “" .. query .. "”", function()
         local requests = app.service.requests
-        local digits = query:gsub("[%s-]", "")
-        local isbn = (#digits == 13 or #digits == 10) and digits:match("^%d+[%dXx]$")
-        local found, search_err = requests:search(isbn and { isbn = isbn } or { title = query })
+        local found, search_err = requests:search({ [field] = query })
         if not found then return nil, search_err end
         local groups = Service.group(found.candidates)
         return {
-            title = "“" .. query .. "”", results = groups, partial = found.timed_out or #found.providers > 0,
+            title = "“" .. query .. "”", query = query, by = field, results = groups, partial = found.timed_out or #found.providers > 0,
             unchecked = not requests:checkGroups(groups),
         }
     end)
     if not results then return complain(err) end
-    app:push(Results:new(results))
+    return results
+end
+
+local function search(query)
+    local digits = query:gsub("[%s-]", "")
+    local isbn = (#digits == 13 or #digits == 10) and digits:match("^%d+[%dXx]$")
+    local results = find(isbn or query, isbn and "isbn" or "title")
+    if results then app:push(Results:new(results)) end
 end
 
 ---------------------------------------------------------------------------

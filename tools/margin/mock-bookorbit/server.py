@@ -791,9 +791,11 @@ class Handler(BaseHTTPRequestHandler):
         if not query.get("title") and not query.get("author") and not query.get("isbn"):
             return self.error(400, "a title, author or ISBN is required")
         if DEMO:
-            words = fold(" ".join(query.get(k, "") for k in ("title", "author", "isbn"))).split()
+            # Like the real server, a title search never matches an author's name.
+            title, author = (fold(query.get(k, "")).split() for k in ("title", "author"))
             found = [STATE.candidate(w) for w in DEMO.CANDIDATES + DEMO.BOOKS
-                     if all(word in fold(" ".join([w["title"], w.get("series") or ""] + w["authors"])) for word in words)]
+                     if all(word in fold(w["title"] + " " + (w.get("series") or "")) for word in title)
+                     and all(word in fold(" ".join(w["authors"])) for word in author)]
         else:
             title = query.get("title", "Untitled")
             found = [{"provider": "openLibrary", "providerId": "OL%d" % i, "title": t, "authors": ["Some Author"]}

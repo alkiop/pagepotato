@@ -83,6 +83,8 @@ describe("Margin BookOrbit service against the demo library", function()
         assert.are.equal(1, #found)
         assert.are.equal("Emma", found[1].title)
         assert.are.equal(0, #assert(svc.requests:search({ title = "no such book" })).candidates)
+        assert.are.equal(0, #assert(svc.requests:search({ title = "austen" })).candidates)
+        assert.is_true(#assert(svc.requests:search({ author = "austen" })).candidates > 1)
         local owned = assert(svc.requests:search({ title = "dracula" })).candidates[1]
         assert.is_number(assert(svc.requests:candidateAvailability(owned)).ownedBookId)
     end)
