@@ -573,6 +573,26 @@ function kit.list(screen, width, height, items, row)
     return kit.fill(height - theme.gap.m, content, kit.pager(width, screen.page, pages, function(step) screen:turn(step) end))
 end
 
+--- A page with nothing on it yet: the potato, a line, a plain sentence, and maybe a button.
+-- opts: art (default "potato"), note, button = { label, fn }.
+function kit.empty(width, height, line, opts)
+    opts = opts or {}
+    local col = kit.col{
+        align = "center",
+        kit.icon(opts.art or "potato", theme.u(130)), kit.v("m"),
+        kit.para(line, "book_l", math.floor(width * 0.8), { align = "center" }),
+    }
+    if opts.note then
+        table.insert(col, kit.v("s"))
+        table.insert(col, kit.para(opts.note, "prose", math.floor(width * 0.75), { align = "center", color = theme.secondary }))
+    end
+    if opts.button then
+        table.insert(col, kit.v("l"))
+        table.insert(col, kit.button(opts.button[1], opts.button[2]))
+    end
+    return CenterContainer:new{ dimen = Geom:new{ w = width, h = math.floor(height * 0.9) }, col }
+end
+
 --- "-", a bar, "+". value runs 0..max; on_change(value) is called with the new one.
 local Slider = InputContainer:extend{}
 
