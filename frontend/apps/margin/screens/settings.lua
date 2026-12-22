@@ -1,6 +1,8 @@
 --[[-- Settings, opened from the menu icon, and its one-page screens. Longer ones have their own files. ]]
 
+local CenterContainer = require("ui/widget/container/centercontainer")
 local Device = require("device")
+local Geom = require("ui/geometry")
 local NetworkMgr = require("ui/network/manager")
 local Checklist = require("apps/margin/screens/checklist")
 local Defaults = require("apps/margin/reader/defaults")
@@ -46,10 +48,10 @@ function Light:build(width)
 end
 
 ---------------------------------------------------------------------------
--- Sleep and power
+-- Sleep
 ---------------------------------------------------------------------------
 
-local Sleep = kit.Screen:extend{ title = "Sleep and power" }
+local Sleep = kit.Screen:extend{ title = "Sleep" }
 local MINUTES = { 2, 5, 10, 15, 30, 45 }
 
 function Sleep:build(width)
@@ -127,7 +129,7 @@ end
 -- Reading
 ---------------------------------------------------------------------------
 
-local Reading = kit.Screen:extend{ title = "Reading" }
+local Reading = kit.Screen:extend{ title = "Text and page" }
 
 function Reading:build(width)
     local function set(key, value)
@@ -136,12 +138,15 @@ function Reading:build(width)
     end
     local function stepper(label, key)
         local levels, at = Defaults.LEVELS[key], Defaults.level(key)
-        local function side(text, to)
-            return kit.target(kit.text(text, "body", { color = levels[to] and theme.black or theme.border }),
-                function() if levels[to] then set(key, levels[to]) end end)
+        local function side(text, to, align)
+            return kit.target(kit.text(text, "title", { color = levels[to] and theme.black or theme.border }),
+                function() if levels[to] then set(key, levels[to]) end end, nil, align)
         end
         return kit.item(width, label, kit.row{
-            side("\u{2212}", at - 1), kit.text(at .. " of " .. #levels, "body", { color = theme.secondary }), side("+", at + 1),
+            side("\u{2212}", at - 1),
+            CenterContainer:new{ dimen = Geom:new{ w = theme.u(72), h = theme.touch },
+                kit.text(at .. " of " .. #levels, "body", { color = theme.secondary }) },
+            side("+", at + 1, "right"),
         })
     end
     local every = Defaults.get("refresh_every")
@@ -180,10 +185,11 @@ end
 
 local Languages = kit.Screen:extend{ title = "Request books in" }
 
-local function languageNames()
-    local names = {}
-    for i, code in ipairs(app.service.requests:languages()) do names[i] = Requests.languageName(code) end
-    return table.concat(names, ", ")
+local function languagesLine()
+    local codes = app.service.requests:languages()
+    local first = Requests.languageName(codes[1])
+    if #codes == 2 then return first .. " and " .. Requests.languageName(codes[2]) end
+    return #codes > 2 and first .. " and " .. #codes - 1 .. " more" or first
 end
 
 --- The chosen ones first; the order stays put while the page is open.
@@ -224,7 +230,7 @@ function About:build(width)
     -- Hidden: holding the version sets the PIN for hooks.lua's escape hatch.
     local version = kit.tap(kit.item(width, "Version", app.updater.label(system.version())), nil, function()
         kit.prompt({ label = "Developer PIN", secret = true, action = "Turn on",
-            note = "For debugging. In a book, tap the page, hold Back and enter this PIN." }, function(pin)
+            note = "For debugging. In a book, tap the page, hold Home and enter this PIN." }, function(pin)
                 hooks.enableEscape(pin)
                 self:update()
             end)
@@ -257,30 +263,68 @@ end
 
 local function lightValue()
     local powerd = Device:getPowerDevice()
-    if not Device:hasFrontlight() then return end
+    if not Device:hasFrontlight() then return "None" end
     if powerd:isFrontlightOff() then return "Off" end
     return math.floor((powerd:frontlightIntensity() - powerd.fl_min) / (powerd.fl_max - powerd.fl_min) * 100 + 0.5) .. "%"
 end
 
+local function syncLine()
+    if app.syncing then return "syncing" end
+    if app.sync_error then return "last sync failed" end
+    local at = app.service.store:ns("sync").last_sync_at
+    return at and "synced " .. kit.ago(at):gsub("^%u", string.lower) or "not synced yet"
+end
+
+--- Who is signed in, and how the sync is doing.
+local function accountCard(width)
+    local name = app.service.store:ns("account").name or "BookOrbit"
+    local size = theme.u(48)
+    return kit.card(width, function(inner)
+        local avatar = kit.outline(CenterContainer:new{
+            dimen = Geom:new{ w = size, h = size },
+            kit.text(util.splitToChars(name)[1]:upper(), "book_l", { color = theme.blue }),
+        }, { background = theme.blue_tint, thickness = 0, radius = math.floor(size / 2) })
+        local forward = kit.icon("forward", theme.u(14))
+        local room = inner - size - forward:getSize().w - 2 * theme.gap.m
+        return kit.spread(inner, kit.row{ avatar, kit.h("m"), kit.col{
+            kit.text(name, "book_m", { width = room }),
+            kit.text("BookOrbit, " .. syncLine(), "small", { width = room, color = theme.secondary }),
+        } }, forward)
+    end)
+end
+
+--- Everything on one page: each group is a word over its rows.
 function Settings:build(width)
     local timeout = system.getScreenTimeout()
-    local free = util.diskUsage(app.service.ctx.download_dir).available
-    local account = app.service.store:ns("account")
+    local queued = app.service.outbox:count()
+    local left = Checklist.left()
+    local updates = app.updater
+    local release = tostring(system.version()):match("%-margin%.(%d+)$")
     local function page(Screen) return function() app:push(Screen:new{}) end end
     local function file(name) return function() push(name) end end
-    return kit.col{
-        kit.item(width, "Wi-Fi", wifiValue(), file("settings_wifi")),
-        kit.item(width, "Light", lightValue(), page(Light)),
-        kit.item(width, "Sleep and power", timeout and timeout .. " min", page(Sleep)),
-        kit.item(width, "Reading", Defaults.get("font"), page(Reading)),
-        kit.item(width, "Request books in", languageNames(), page(Languages)),
-        kit.item(width, "Sync", kit.ago(app.service.store:ns("sync").last_sync_at), file("settings_sync")),
-        kit.item(width, "Storage", free and util.getFriendlySize(free) .. " free", file("settings_storage")),
-        kit.item(width, "Updates", app.updater:available() and "Available" or nil, file("settings_updates")),
-        kit.item(width, "Device setup", Checklist.left() > 0 and Checklist.left() .. " to do" or nil, page(Checklist)),
-        kit.item(width, "Account", account.name, page(Account)),
-        kit.item(width, "About", nil, page(About)),
-    }
+    local content = kit.col{ kit.v("s"), kit.tap(accountCard(width), page(Account)) }
+    local function group(name, rows)
+        table.insert(content, kit.v("m"))
+        table.insert(content, kit.text(name, "caption", { color = theme.blue }))
+        for _, row in ipairs(rows) do table.insert(content, kit.link(width, row[1], row[2], row[3], theme.u(45))) end
+    end
+    group("Device", {
+        { "Wi-Fi", wifiValue(), file("settings_wifi") },
+        { "Light", lightValue(), page(Light) },
+        { "Sleep", timeout and "After " .. timeout .. " minutes" or "Set by the device", page(Sleep) },
+        { "Device setup", left > 0 and left .. " to do" or "Done", page(Checklist) },
+    })
+    group("Reading", {
+        { "Text and page", Defaults.get("font"), page(Reading) },
+        { "Request books in", languagesLine(), page(Languages) },
+    })
+    group("Potato", {
+        { "Sync", queued > 0 and queued .. " waiting" or kit.ago(app.service.store:ns("sync").last_sync_at), file("settings_sync") },
+        { "Storage", require("apps/margin/screens/settings_storage").used(), file("settings_storage") },
+        { "Updates", updates:available() and "Available" or updates:state().newest == updates.version and "Up to date" or "Not checked yet", file("settings_updates") },
+        { "About", release and "Release " .. release or "Development version", page(About) },
+    })
+    return content
 end
 
 return Settings
