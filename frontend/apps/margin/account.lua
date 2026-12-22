@@ -173,14 +173,15 @@ end
 --- Runs `attempt`; when it fails, puts the sign-in that was there back.
 local function keepPrevious(service, attempt)
     local before = service.config:credentials()
-    local user, err = attempt()
-    if user then return user end
+    local ok, user, err = pcall(attempt)
+    if ok and user then return user end
     service:signOut()
     if before.server_url then service:setServer(before.server_url) end
     if before.api_key then service:setCredentials({ api_key = before.api_key }) end
     if before.ko_user and before.ko_key then
         service:setCredentials({ ko_username = before.ko_user, ko_userkey = before.ko_key })
     end
+    if not ok then error(user, 0) end
     return nil, err
 end
 

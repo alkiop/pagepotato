@@ -25,6 +25,14 @@ describe("Margin account", function()
         return f
     end
 
+    it("puts the previous sign-in back when the attempt itself crashes", function()
+        assert(Account.signIn(service, fields()))
+        local before = service.config:credentials()
+        service.auth.validateAll = function() error("boom") end
+        assert.is_false(pcall(Account.signIn, service, fields({ ko_username = "bob" })))
+        assert.are.same(before, service.config:credentials())
+    end)
+
     it("reads potato.txt in the shapes people write it", function()
         assert.are.same({ server = "https://b.example.com", api_key = "bok_x", ko_username = "ann", ko_password = "a = b" },
             Account.parseFile("\239\187\191server = https://b.example.com\r\n# note\r\nKEY=bok_x\r\nusername=ann\r\npassword= a = b \r\n"))
