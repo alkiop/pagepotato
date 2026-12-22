@@ -33,6 +33,7 @@ end
 function Setup:finish()
     app.service.store:ns("setup").pending = nil
     app.service.store:save()
+    app.sync_error = self.error -- so Home says it isn't synced
     app:go("home")
 end
 
