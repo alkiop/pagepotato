@@ -86,46 +86,6 @@ function Sleep:onResume()
 end
 
 ---------------------------------------------------------------------------
--- Account
----------------------------------------------------------------------------
-
-local Account = kit.Screen:extend{ title = "Account" }
-
-function Account:setup()
-    self.form = require("apps/margin/screens/signin").new(self, function(user)
-        kit.ask("Signed in as " .. user.name .. ".", { { "OK" } })
-        if user.changed then app:sync("manual") end
-    end)
-end
-
-function Account:signOut()
-    local queued = app.service.outbox:count()
-    local message = "Sign out of BookOrbit? Downloaded books stay on this device."
-    if queued > 0 then
-        message = message .. " " .. (queued == 1 and "1 change hasn't" or queued .. " changes haven't")
-            .. " been synced yet and will be sent when you sign in again."
-    end
-    kit.ask(message, { { "Cancel" }, { "Sign out", function()
-        app.service:signOut()
-        app:go("setup")
-    end } })
-end
-
-function Account:build(width)
-    local account = app.service.store:ns("account")
-    local content = kit.col{
-        kit.item(width, "Signed in as", account.name or self.form.fields.ko_username),
-        self.form:build(width),
-        kit.item(width, "Sign out", nil, function() self:signOut() end),
-    }
-    if self.form.edited then
-        table.insert(content, kit.v("l"))
-        table.insert(content, kit.button("Check and save", function() self.form:submit() end))
-    end
-    return content
-end
-
----------------------------------------------------------------------------
 -- Reading
 ---------------------------------------------------------------------------
 
@@ -302,7 +262,7 @@ function Settings:build(width)
     local release = tostring(system.version()):match("%-margin%.(%d+)$")
     local function page(Screen) return function() app:push(Screen:new{}) end end
     local function file(name) return function() push(name) end end
-    local content = kit.col{ kit.v("s"), kit.tap(accountCard(width), page(Account)) }
+    local content = kit.col{ kit.v("s"), kit.tap(accountCard(width), file("account")) }
     local function group(name, rows)
         table.insert(content, kit.v("m"))
         table.insert(content, kit.text(name, "caption", { color = theme.blue }))

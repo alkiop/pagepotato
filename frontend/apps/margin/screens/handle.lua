@@ -22,7 +22,7 @@ local EXPLAIN = {
 function Handle.explain(err)
     local kind = err and err.kind
     if err and EXPLAIN[err.code] then return EXPLAIN[err.code] end
-    if kind == "forbidden" then
+    if kind == "forbidden" and not (err.message or ""):find("book_request_access", 1, true) then
         return "Your BookOrbit account or API key isn't allowed to do this. An administrator can change that."
     elseif kind == "invalid_request" then
         return "BookOrbit didn't accept this request."

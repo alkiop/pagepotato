@@ -44,7 +44,7 @@ if is_android then
 else
     local enabled, current, timeout, home = true, "Home Wi-Fi", 10, false
     local saved = { ["Home Wi-Fi"] = true }
-    local granted = {}
+    local granted = { storage = true } -- the launcher insists on it before Potato starts
     local secrets = {}
     local networks = {
         { ssid = "Cafe Guest", level = 2, secured = false },

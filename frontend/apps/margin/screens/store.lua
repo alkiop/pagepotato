@@ -47,9 +47,13 @@ local find
 
 --- Searches BookOrbit's sources for the same words and shows that here.
 function Results:look(field)
+    self.library, self.page = nil, 1
+    if not app.service.config:hasKey() then return self:update() end
     local found, err = find(self.query, field)
-    if not found then return complain(err) end
-    self.library, self.offline, self.page = nil, nil, 1
+    if not found then
+        self:update()
+        return complain(err)
+    end
     for key, value in pairs(found) do self[key] = value end
     self:update()
 end
@@ -60,6 +64,14 @@ local NOTHING = {
     isbn = { "That number rings no bell.", "BookOrbit found nothing for this ISBN. Try the title." },
     partial = { "Nothing so far.", "Some book sources didn't answer. Try again in a few minutes." },
 }
+
+--- In place of requests when the sign-in came from BookOrbit's plugin file, which has no API key.
+local function signInFirst(width, height)
+    return kit.empty(width, height, "Requests need a proper introduction.", {
+        note = "Reading and syncing work as they are. To ask for new books, sign in with your BookOrbit account.",
+        button = { "Sign in", function() app:push(require("apps/margin/screens/signin"):new{}) end },
+    })
+end
 
 local function details(book) app:push(require("apps/margin/screens/book"):new{ book = book }) end
 
@@ -76,14 +88,16 @@ function Results:owned(width, height)
     end) }
 end
 
---- library: books the reader has, shown before anything is asked of the sources. offline: they can't be asked.
--- by: "title", "author" or "isbn". results: Requests.group's, marked by checkGroups. partial: a source didn't answer.
+--- library: books the reader has, shown before anything is asked of the sources.
+-- by: "title", "author" or "isbn". results: Requests.group's, marked by checkGroups; nil when the sources
+-- couldn't be asked. partial: a source didn't answer.
 -- unchecked: BookOrbit couldn't say what the library has.
 function Results:build(width, height)
     if self.library then return self:owned(width, height) end
-    if self.offline then
+    if not app.service.config:hasKey() then return signInFirst(width, height) end
+    if not self.results then
         return kit.empty(width, height, "Potato is offline.", {
-            note = "Nothing in your library matches, and looking further needs a connection. Check Wi-Fi, then try again.",
+            note = "Looking beyond your own library needs a connection. Check Wi-Fi, then try again.",
             button = { "Try again", function() self:look(self.by) end },
         })
     end
@@ -180,15 +194,14 @@ local function search(query)
     local isbn = (#digits == 13 or #digits == 10) and digits:match("^%d+[%dXx]$")
     local page = { title = "“" .. query .. "”", query = isbn or query, by = isbn and "isbn" or "title" }
     local library = app.books:list{ q = query, sort = "title" }
-    if #library > 0 then
-        page.library = library
+    if #library > 0 or not app.service.config:hasKey() then
+        page.library = #library > 0 and library or nil
         return app:push(Results:new(page))
     end
     local found, err = find(page.query, page.by)
     if found then
         for key, value in pairs(found) do page[key] = value end
-    elseif err.kind == "network" or err.kind == "timeout" then page.offline = true
-    else return complain(err) end
+    elseif err.kind ~= "network" and err.kind ~= "timeout" then return complain(err) end
     app:push(Results:new(page))
 end
 
@@ -207,7 +220,7 @@ function Requesting:setup() self:load(0.2) end
 
 --- Gets the reader's requests, and for approvers what waits for them, in a moment.
 function Requesting:load(delay)
-    if not app.books:reachable() then return end
+    if not app.books:reachable() or not app.service.config:hasKey() then return end
     if self.fetch then UIManager:unschedule(self.fetch) end
     self.fetch = function()
         self.fetch = nil
@@ -317,6 +330,7 @@ end
 local TASKS = { approve = "Approve?", choose = "Choose a copy", review = "Right book?" }
 
 function MyRequests:build(width, height)
+    if not app.service.config:hasKey() then return signInFirst(width, height) end
     local waiting = queue or {}
     local handling = self.handling and queue
     local items = handling and waiting or mine()
@@ -326,7 +340,7 @@ function MyRequests:build(width, height)
         self:update()
     end) or kit.v("s")
     height = height - label:getSize().h
-    if self.problem then return kit.col{ label, kit.para(self.problem, "body", width) } end
+    if self.problem then return kit.col{ label, kit.empty(width, height, "No requests from this account.", { note = self.problem }) } end
     if #items == 0 then
         return kit.col{ label, handling and kit.empty(width, height, "All caught up.", { note = "Nobody is waiting for you." })
             or kit.empty(width, height, "Nothing on order.", {
@@ -394,7 +408,8 @@ function Store:build(width, height)
     local head = kit.col{
         kit.v("s"), searchField(width, "Find any book by title or author", askSearch), kit.v("m"),
         kit.rule(width),
-        kit.link(width, kit.text("My requests", "strong"), requestsLine(), function() app:push(MyRequests:new{}) end),
+        kit.link(width, kit.text("My requests", "strong"),
+            not app.service.config:hasKey() and "Sign in to use" or self.problem and "Not available" or requestsLine(), function() app:push(MyRequests:new{}) end),
         kit.v("s"),
     }
     return kit.col{ head, self:discover(width, height - head:getSize().h) }
