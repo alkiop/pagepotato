@@ -52,7 +52,7 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Store.** Discover / Requests / Uploads segment, search field. Discover: a shelf of four with Get or On device, genres. Requests: results and your requests with their status in words: Waiting, Approved, On its way, Being checked, Ready, Declined, Couldn't get it. Plain text at the right edge, no colour, icon or percentage; tapping a row gives the sentence behind the word. Results say By title or By author, with the other search at the right end.
 
-**Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet.
+**Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet. Request books in: a checklist of languages, chosen ones first, at least one stays on.
 
 **Reader.** Page only, with a quiet footer. Everything follows the Kindle's map, so nothing has to be learned:
 

@@ -9,9 +9,9 @@ What the live run corrected:
 - `GET /koreader/plugin/version` answers `pluginVersion: "unknown"` for Potato's version string, and `serverVersion` has a leading `v`. The capability list is unaffected.
 - `POST /book-requests/:id/dismiss` answers the updated request, not `204`.
 - `match-check` matches are `{hash, bookId, bookFileId}`; `positionCompatible` was not sent for ordinary EPUBs.
-- `summary.mine` counts the caller's requests that aren't dismissed, including cancelled ones.
+- `summary.mine` counts the caller's running requests; `mineTotal` counts all that aren't hidden.
 
-Not exercised live: metadata search results (the test server had no internet, so its providers answered `outcome: "failed"` and no candidates), a fulfilled request, applying a highlight made on the web, the `Retry-After` path.
+Not exercised live: results from real metadata sites (the test server had no internet), applying a highlight made on the web, the `Retry-After` path.
 
 ## Sources
 
@@ -213,11 +213,11 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
 
 **Search (step 1: find a book to request):**
 
-`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex, genres[], coverUrl, sourceUrl`. **[CHECKED: `metadata-fetch.controller.ts` puts no `@RequirePermission` on `stream` and `providers` (only `providers/runtime` has one), so any authenticated key works; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
+`GET /metadata-fetch/stream?title=&author=&isbn=&mediaKind=ebook` is a **Server-Sent Events** stream: one `message` event per candidate, plus provider-status events. This is what the web request form uses. Candidate fields (`MetadataCandidate`): `provider, providerId, title, subtitle, authors[], description, publisher, publishedYear, language, pageCount, isbn10, isbn13, seriesName, seriesIndex (text, like "2" or "1.5"), genres[], coverUrl, sourceUrl`. A title search doesn't match author names; `author` alone is a search of its own. **[CHECKED: `metadata-fetch.controller.ts` puts no `@RequirePermission` on `stream` and `providers` (only `providers/runtime` has one), so any authenticated key works; the providers it fans out to are whatever the server enables. LuaSocket has no SSE client: Margin needs a small line-based SSE reader with a read timeout, or a non-streaming alternative. `GET /metadata-fetch/lookup?provider=&id=` returns a single candidate.]**
 
 **Check availability before offering "Request":**
 
-`POST /book-requests/availability` with `{items: [{title, author?, isbn13?, mediaKind, providerKey?, providerId?}]}` → per item `{ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. If `ownedBookId` is set, show "In your library" instead of "Request".
+`POST /book-requests/availability` with `{items: [{title, author?, isbn13?, mediaKind, providerKey?, providerId?}]}` → per item `{ownedBookId, existingRequestId, existingRequestStatus, alreadySubscribed}`. If `ownedBookId` is set, show "In library" instead of "Request". At most 50 items. It is a `POST`, so a read-only key is refused (`API_KEY_READ_ONLY`).
 
 **Submit:**
 
@@ -231,30 +231,38 @@ All Key auth. Controller `book-requests` requires permission `book_request_acces
   "preferredFormats": ["epub"], "note": "≤2000?" }
 ```
 
-→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId` or `selfServe` (they need extra permissions).
+→ `{request: BookRequestItem, subscribed: boolean}`. `subscribed: true` means someone had already requested it and you were attached to that request. Don't send `userId` or `selfServe` (they need extra permissions). Unknown fields are refused, and `seriesIndex` must be a whole number. `language` is a strict filter on what BookOrbit may fetch: send the reader's choice, never just the edition's.
 
 **List and status (the Requests screen):**
 
 - `GET /book-requests?page=&limit=&status=&mediaKind=&sortBy=createdAt&sortDir=desc&includeDismissed=false` → `{items: BookRequestItem[], total}`
 - `GET /book-requests/:id` → `BookRequestItem`
 - `GET /book-requests/summary` → `{pending, active, mine, mineTotal, allTotal}`
-- `POST /book-requests/:id/cancel` `{deleteFiles: false}`, `POST /book-requests/:id/dismiss`
+- `POST /book-requests/:id/cancel` `{deleteFiles: false}`: only for the person who asked, and it cancels for everyone who joined. Someone who joined gets `403 BOOK_REQUEST_ACTION_FORBIDDEN`.
+- `DELETE /book-requests/:id/subscription` → `204`: leave a request you joined.
+- `POST /book-requests/:id/dismiss`: hide a settled request.
+- `GET /user-preferences/book-requests` → `defaultLanguage` among others.
 
 `BookRequestItem` (relevant fields): `id, title, authors[], coverUrl, mediaKind, status, statusReason, failureCode, decisionNote, decidedAt, matchedBookId, targetBookId, download {…} | null, createdAt, updatedAt`.
 
-**Status mapping to the four states in CLAUDE.md:**
+**What the reader sees** (`Requests.describe`; these words replace the four states in CLAUDE.md):
 
-| BookOrbit `status` | Margin label |
+| BookOrbit `status` | Potato |
 | --- | --- |
-| `pending` | Pending |
-| `approved`, `searching`, `grabbed`, `downloading`, `importing`, `needs_review` | Approved (show "Getting it…" with `statusReason` if present) |
-| `available` | Fulfilled → auto-download via `matchedBookId` |
-| `rejected` | Declined (show `decisionNote`) |
-| `cancelled`, `failed` | Declined / Failed (show `statusReason`) |
+| `pending` | Waiting |
+| `approved` | Approved |
+| `searching`, `grabbed`, `downloading`, `importing` | On its way |
+| `needs_review` | Being checked |
+| `available` | Ready; downloads by itself via `matchedBookId`, or says the account can't open it |
+| `rejected` | Declined, with `decisionNote` |
+| `failed` | Couldn't get it, with a plain sentence for `failureCode` |
+| `cancelled` | not listed |
+
+`statusReason` is written for the administrator and is never shown.
 
 **Change notifications:** the server pushes `book-requests:changed` and `book-requests:progress` over Socket.IO (API key accepted as `auth.token`). Margin shouldn't hold a socket open on e-ink; poll `GET /book-requests?updated…` on the §8 sync triggers instead. **[CHECKED: there is no `updatedSince` filter in `ListBookRequestsDto`; Margin polls page 1 sorted by `createdAt desc` and compares `status`/`updatedAt` with the last poll (`requests.lua`).]**
 
-**Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows the same four states and offers the same "In your library" short-circuit.
+**Mirroring the iOS app:** the iOS app is closed source, so its exact flow couldn't be read. The web flow above (search → availability → submit with `metadataSources` → list with statuses) uses the same public endpoints. Prannoy should confirm on his phone that iOS shows similar states and offers the same "In your library" short-circuit.
 
 ### 3.9 Capabilities and versioning
 

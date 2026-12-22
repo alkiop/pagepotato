@@ -1,6 +1,6 @@
 # Requests: how BookOrbit works, and what Potato should change
 
-Status: **plan only, nothing here is built.** Written 2026-12-22 against BookOrbit 3.13.0.
+Status: **steps 1 to 7 are built** (2026-12-22); step 8 was left out. Written against BookOrbit 3.13.0. Section 7 describes Potato before the change. Potato's own code then ran submit, join, leave, cancel, a read-only key and a hidden fulfilled book against the same throwaway server; all answered as described here.
 
 Each fact is marked **[live]** (seen on a throwaway BookOrbit 3.13.0 built from the `v3.13.0` tag, driven over HTTP) or **[source]** (read from the code at that tag).
 
@@ -265,7 +265,9 @@ Audiobooks and combined requests; picking a library, folder or format; a note to
 
 In order. Each step is its own commit and works alone. S is under about 40 lines, M under about 120, tests not counted. Unit tests go in `tools/margin/spec/unit/requests_spec.lua`, end-to-end ones in `tools/margin/spec/integration/mock_server_spec.lua`.
 
-### Step 1. Ask for the right book (W1, W2, M5) — S, low risk, needs decision A
+### Step 1. Ask for the right book (W1, W2, M5) — S, low risk, needs decision A — built
+
+**As built, language differs from the plan below.** Settings has "Request books in", a checklist of the languages the reader reads. Until they choose, it is BookOrbit's `defaultLanguage`, or English. One language chosen: always sent. Several: the one the search records are in, if there is exactly one; otherwise the confirm sheet offers up to three, likeliest first. A language outside the list is never sent.
 
 - **Files:** `bookorbit/requests.lua` (`group`, `buildSubmission`, `submit`).
 - **Change:** `language` becomes the account's `defaultLanguage`, or English if unset. Read the series number from text; leave out part numbers like 1.5, which the server refuses. Lead each book with its most complete record: ISBN, cover, year. Prefer `displayTitle`. Trim over-long text to the limits, and leave out an over-long subtitle or cover address.
@@ -273,48 +275,48 @@ In order. Each step is its own commit and works alone. S is under about 40 lines
 - **Tests:** a French record first still sends `en`; `"2"` sends 2, `"1.5"` sends nothing; the record with an ISBN leads.
 - **Mock:** send `seriesIndex` as text, use the real key `openLibrary`, add `/user-preferences/book-requests`, refuse unknown fields and non-whole series numbers.
 
-### Step 2. Tell the truth when something is refused (W4, M7) — S, low risk
+### Step 2. Tell the truth when something is refused (W4, M7) — S, low risk — built
 
 - **Files:** `bookorbit/auth.lua`, `app.lua` (`explain`), `screens/store.lua` (`explain`, `tapped`), `screens/signin.lua`.
 - **Change:** choose the sentence by error code. Setup also posts an empty availability list, which catches a read-only key.
 - **Reader sees:** on the sign-in screen, "This key can only read. In BookOrbit, make a key with Read and write access and the book requests permission." The hint under the key field says the same, and to choose no expiry. A request that can't be sent shows its reason when tapped.
 - **Tests:** each kind of key gets its own sentence. **Mock:** a read-only key and a key without the permission.
 
-### Step 3. Let people leave a request, and cancel later (W3, M3) — S, low risk
+### Step 3. Let people leave a request, and cancel later (W3, M3) — S, low risk — built
 
 - **Files:** `bookorbit/requests.lua` (`cancel`), `screens/store.lua` (`tapped`).
 - **Change:** if `cancel` answers `BOOK_REQUEST_ACTION_FORBIDDEN`, call `DELETE …/subscription`. No need to store who the user is. Offer "Cancel request" on every running status.
 - **Reader sees:** the existing sheet of one sentence and two words, now working for joined requests and after approval.
 - **Tests:** the requester cancels; a joined reader leaves and the other person's request survives. **Mock:** a second user, the leave route, and the real rules for cancel and hide.
 
-### Step 4. Honest search results (W5, W6, M2, M6) — M, low risk
+### Step 4. Honest search results (W5, W6, M2, M6) — M, low risk — built
 
 - **Files:** `bookorbit/requests.lua` (`SEARCH_TIMEOUT`, availability across a group), `screens/store.lua` (`search`, `Results`).
 - **Change:** stop at 20 s and show what arrived. Check up to 50 records, leads first, and combine per book: owned or requested by any record wins.
 - **Reader sees:** one quiet grey line under the results when it applies, "Some sources didn't answer, so this may not be everything." With no results and a failed source: "Some book sources didn't answer. Try again in a few minutes." A book someone else asked for keeps the Request pill, with "Someone has already asked for this" as its small second line. After joining: "Added you to the request that was already there." If the library check failed, the confirm sheet adds "Potato couldn't check whether your library already has it."
 - **Tests:** failed source; slow source with partial results; only the second record is owned; join. **Mock:** provider-status events and a slow source.
 
-### Step 5. Search by author (M1) — S, low risk, needs decision B
+### Step 5. Search by author (M1) — S, low risk, needs decision B — built
 
 - **Files:** `screens/store.lua` (`search`, `Results`, the hint). `requests.lua` already accepts `author`.
 - **Reader sees:** the results screen gets one word at the top right, "Search authors", which runs the same text as an author search; on author results it reads "Search titles". When a title search finds nothing, the sentence offers it: "Nothing with that title. If it's an author's name, search authors." The keyboard sheet doesn't change.
 - **Limit:** "dracula stoker" in one box still finds nothing. The empty message should say to type just the title or just the author.
 - **Tests:** the word sends `author=` and not `title=`. **Mock:** stop matching author names in a title search, as the real server does.
 
-### Step 6. Words that mean something (M4) — S, low risk, needs decision C
+### Step 6. Words that mean something (M4) — S, low risk, needs decision C — built
 
 - **Files:** `bookorbit/requests.lua` (`STATUS_MAP`), `screens/store.lua` (`STATUS`, `tapped`), `docs/design.md`.
 - **Reader sees:** the words and sentences in section 4. Same rows, plain text at the right edge, no colour, icon or percentage.
 - **Tests:** one case per status; no `statusReason` text reaches the screen. **Mock:** set a `failureCode` from the test controls.
 
-### Step 7. Fulfilled dead ends (W7, W8) — S, low risk
+### Step 7. Fulfilled dead ends (W7, W8) — S, low risk — built
 
 - **Files:** `bookorbit/requests.lua` (`pollAndDeliver`), `app.lua` (New badge), `screens/store.lua` (`tapped`).
 - **Change:** stop retrying when the catalogue says the book doesn't exist for this reader, and keep retrying for network trouble. Mark New only books the reader's library contains.
 - **Reader sees:** "BookOrbit has this book, but your account can't open it. Ask whoever runs your library.", with "Remove from list". The same sheet covers a missing book id.
 - **Tests:** a 404 is tried once; a timeout is retried; neither shows a phantom New. **Mock:** a fulfilled request pointing at a hidden book, and one with no book id.
 
-### Step 8. Ask for a book the search can't find (M8) — S, medium risk, needs decision D
+### Step 8. Ask for a book the search can't find (M8) — S, medium risk, needs decision D — not built
 
 - **Files:** `screens/store.lua`, `bookorbit/requests.lua` (a submission without a provider; the outbox key falls back to the title).
 - **Reader sees:** on an empty result only, a "Request anyway" pill, then a sheet: "Ask for “…” as you typed it?"
@@ -328,10 +330,10 @@ Steps 1 to 3 are the smallest set that makes requests trustworthy. Steps 4 to 7 
 
 ## 9. Decisions for the owner
 
-- **A. Language.** Suggested: the language set in BookOrbit's request settings, or English if none is set. The alternative is any language, which can bring a translation.
-- **B. Author search.** Suggested: one word on the results screen. The alternative is a second box on the keyboard sheet, which handles title plus author together but adds a field to every search.
-- **C. Status words.** Suggested: Waiting, Approved, On its way, Being checked, Ready, Declined, Couldn't get it. This replaces the four words in the brief.
-- **D. "Request anyway".** Suggested: leave out for now.
+- **A. Language.** Decided: the reader's own list, "Request books in" (step 1). Was suggested: the language set in BookOrbit's request settings, or English if none is set. The alternative is any language, which can bring a translation.
+- **B. Author search.** Decided as suggested: one word on the results screen. The alternative is a second box on the keyboard sheet, which handles title plus author together but adds a field to every search.
+- **C. Status words.** Decided as suggested: Waiting, Approved, On its way, Being checked, Ready, Declined, Couldn't get it. This replaces the four words in the brief.
+- **D. "Request anyway".** Decided as suggested: leave out for now.
 - **E. Approval.** Should requests from the reader wait for a yes, or approve themselves? This is a BookOrbit setting, not a Potato change: the account and the key both need auto-approve, and the server needs a default ebook library. Without that library every request is refused.
 - **F. The key.** Check that the one in use is Read and write, has the book requests permission, and doesn't expire. New keys last 90 days by default.
 - **G. iPhone check.** The iOS app can't be read, so matching it needs a look on a phone: its status words, whether it offers author search, and what it does with a book already in the library.
