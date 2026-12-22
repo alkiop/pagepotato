@@ -227,12 +227,14 @@ function Store:tapped(item)
     local _, sentence = Service.describe(item, by(item))
     local settled = item.status == "available" or item.status == "rejected" or item.status == "failed"
     kit.ask(sentence, {
-        settled and { "Remove from list", function()
+        self.handling and { "Close" } or settled and { "Remove from list", function()
             self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
         end } or { "Cancel request", function()
             self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
         end },
-        { "Close" },
+        requests:task(item) == "choose" and { "Choose a copy", function()
+            require("apps/margin/screens/copies").open(item, function(answer) self:handled(answer) end)
+        end } or not self.handling and { "Close" } or nil,
     })
 end
 
@@ -360,7 +362,7 @@ function Store:discover(width, height)
     return content
 end
 
-local TASKS = { approve = "Approve?" }
+local TASKS = { approve = "Approve?", choose = "Choose a copy" }
 
 function Store:requests(width, height)
     local queue = self.queue or {}

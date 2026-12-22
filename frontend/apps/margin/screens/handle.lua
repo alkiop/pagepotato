@@ -1,4 +1,4 @@
---[[-- What people with more rights do with a request: approve or decline it. ]]
+--[[-- What people with more rights do with a request: approve or decline it, and look after what comes. ]]
 
 local Service = require("apps/margin/bookorbit/requests")
 local app = require("apps/margin/app")
@@ -9,6 +9,12 @@ local Handle = {}
 local EXPLAIN = {
     SUBMIT_DESTINATION_REQUIRED = "BookOrbit doesn't know which library requested books go in. An administrator can choose one in its request settings.",
     BOOK_REQUEST_NOT_CANCELLABLE = "This request is already finished. The next sync shows how it went.",
+    GRAB_RELEASE_REFUSED = "This copy can't be used. Choose another.",
+    GRAB_SOURCE_REFUSED = "The source didn't give this copy. Choose another.",
+    GRAB_VIP_REQUIRED = "The source only gives this copy to paid accounts. Choose another.",
+    GRAB_SOURCE_UNAVAILABLE = "The source didn't answer. Try again later, or choose another copy.",
+    GRAB_CLIENT_REFUSED = "BookOrbit couldn't start the download. An administrator can check its download client.",
+    GRAB_CLIENT_UNAVAILABLE = "BookOrbit couldn't start the download. An administrator can check its download client.",
     RIGHT_WITHDRAWN = "BookOrbit no longer lets your account do this, so Potato stops showing it. An administrator can change that.",
 }
 
@@ -31,7 +37,7 @@ function Handle.by(item)
 end
 
 -- done(item) takes the request as BookOrbit answered, done() asks for a fresh list.
-local function finish(item, err, done)
+function Handle.finish(item, err, done)
     if item then return done(item) end
     if Service.moved(err) then
         done()
@@ -56,12 +62,12 @@ function Handle.approve(item, done)
         { "Decline", function()
             kit.prompt({ label = "Decline " .. item.title, hint = "Reason, if you want to give one", action = "Decline", optional = true }, function(reason)
                 local declined, decline_err = app:busy("Declining", function() return requests:decline(item, reason) end)
-                finish(declined, decline_err, done)
+                Handle.finish(declined, decline_err, done)
             end)
         end },
         { "Approve", function()
             local approved, approve_err = app:busy("Approving", function() return requests:approve(item, place) end)
-            finish(approved, approve_err, done)
+            Handle.finish(approved, approve_err, done)
         end },
     }, #places > 1 and function(width, sheet)
         local rows = kit.col{}

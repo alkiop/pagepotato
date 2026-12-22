@@ -369,9 +369,9 @@ describe("Margin BookOrbit requests", function()
         worst.seeders = nil
         assert.are.equal("Language not stated", warning())
 
-        assert.are.equal("The title and author match. The format is EPUB. 600 KB is a normal size for a book. It's in English. 40 people share it.",
+        assert.are.equal("The title and author match. The format is EPUB. 600\u{00A0}KB is a normal size for a book. It's in English. 40\u{00A0}people share it.",
             (select(2, Requests.describeCopy(copy({})))))
-        assert.truthy(select(2, Requests.describeCopy(copy({ seeders = 1 }))):find("1 person shares it.", 1, true))
+        assert.truthy(select(2, Requests.describeCopy(copy({ seeders = 1 }))):find("1\u{00A0}person shares it.", 1, true))
     end)
 
     it("notices a right that was withdrawn, and only that", function()

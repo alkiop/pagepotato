@@ -54,6 +54,8 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Requests, for people who approve them.** Only for accounts that may; nobody else sees a trace of it. My requests gets To handle (5) at its right, which swaps the list for everybody's waiting requests, oldest first, "Author · for Name" under the title. Approve? opens a sheet: who asks for what, their note in quotes, where it goes (a choice when there are several libraries), Decline and Approve. Declining offers a reason and needs none. If someone else was faster, Potato says so and shows the list as it is. If the right is withdrawn, it says that once and the list is gone.
 
+**Copies.** For people who may choose one: a request that waits for a copy says Choose a copy and opens a page of what BookOrbit found, best first. A row is the source's own title, the score as a plain number at the right, and one gray line: source, format, size, at most one warning. The source's name is shortened to fit, never the rest. "Format not stated" is said, a missing size is left out. A row opens a sheet with the score in sentences and Get this copy. Refused: the reason in one sentence, and the row says Already tried. Search again asks for another title. No filters, sorting or colours for good and bad scores.
+
 **Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet. Request books in: a checklist of languages, chosen ones first, at least one stays on.
 
 **Reader.** Page only, with a quiet footer. Everything follows the Kindle's map, so nothing has to be learned:

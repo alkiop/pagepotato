@@ -281,14 +281,14 @@ function kit.marked(mark, str, width)
 end
 
 --- A book-like row of a paged list: optional cover, title over a gray line, a value or widget right.
--- opts: lead, title, subtitle, mark (a small icon before the subtitle), right.
+-- opts: lead, title, subtitle (or a widget), mark (a small icon before the subtitle), right.
 function kit.entry(width, height, opts, on_tap, on_hold)
     local right = opts.right or kit.h(0)
     if type(right) == "string" then right = kit.text(right, "small", { color = theme.secondary }) end
     local lead = opts.lead and kit.row{ opts.lead, kit.h("m") } or kit.h(0)
     local text_w = width - lead:getSize().w - right:getSize().w - theme.gap.m
     local text = kit.col{ kit.text(opts.title, "book_m", { width = text_w }) }
-    table.insert(text, kit.marked(opts.mark, opts.subtitle or "", text_w))
+    table.insert(text, type(opts.subtitle) == "table" and opts.subtitle or kit.marked(opts.mark, opts.subtitle or "", text_w))
     return kit.tap(kit.col{
         kit.spread(width, kit.row{ lead, text }, right, height - theme.hairline), kit.rule(width),
     }, on_tap, on_hold)

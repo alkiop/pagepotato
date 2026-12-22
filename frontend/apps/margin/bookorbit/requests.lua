@@ -651,10 +651,8 @@ function Requests.describeCopy(copy)
     local right_book = match >= 40 -- of 61; a title that agrees alone gives 43
     local size = tonumber(copy.sizeBytes) and copy.sizeBytes > 0 and sizeText(copy.sizeBytes)
     local formats = {}
-    for i, format in ipairs(copy.formats or {}) do
-        if i <= 3 then table.insert(formats, format:upper()) end
-    end
-    local format = #formats > 0 and table.concat(formats, ", ") .. (#copy.formats > 3 and " +" .. #copy.formats - 3 or "")
+    for i, format in ipairs(copy.formats or {}) do formats[i] = format:upper() end
+    local format = #formats > 0 and table.concat(formats, ", ", 1, math.min(3, #formats)) .. (#formats > 3 and " +" .. #formats - 3 or "")
     local language = Requests.languageCode(copy.language)
     local warning = copy.tried and "Already tried"
         or copy.vipOnly and "Needs a paid account"
@@ -677,15 +675,17 @@ function Requests.describeCopy(copy)
     say(isbn and right_book, "The ISBN matches.")
     say(not isbn and right_book, reasons.authorMatch and "The title and author match." or "The title matches.")
     say(not right_book, "The title doesn't match well.")
-    say(true, format and "The format is " .. format .. "." or "The format isn't stated.")
-    say(size and reasons.suspiciousSize, "%s is an unlikely size for a book.", size)
-    say(size and not reasons.suspiciousSize, "%s is a normal size for a book.", size)
+    say(#formats < 2, format and "The format is " .. format .. "." or "The format isn't stated.")
+    say(#formats > 1, "The formats are " .. table.concat(formats, ", ") .. ".")
+    local spoken_size = size and size:gsub(" ", "\u{00A0}") -- no line break inside
+    say(size and reasons.suspiciousSize, "%s is an unlikely size for a book.", spoken_size)
+    say(size and not reasons.suspiciousSize, "%s is a normal size for a book.", spoken_size)
     say(not size, "The size isn't stated.")
     say(reasons.likelySeveralBooks, "With %s files it may be several books.", copy.fileCount or "many")
     say(copy.abridged, "It's abridged.")
     say(language, "It's in %s.", language and Requests.languageName(language))
     say(not language, "The language isn't stated.")
-    say(copy.seeders, copy.seeders == 1 and "1 person shares it." or "%d people share it.", copy.seeders)
+    say(copy.seeders, copy.seeders == 1 and "1\u{00A0}person shares it." or "%d\u{00A0}people share it.", copy.seeders)
     say(copy.vipOnly, "The source only gives it to paid accounts.")
     return table.concat(facts, " · "), table.concat(sentences, " ")
 end
