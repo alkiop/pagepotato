@@ -99,6 +99,7 @@ local function isLocal(host)
     end
     if host:sub(1, 1) == "[" then return host == "[::1]" or host:match("^%[f[cd]") or host:match("^%[fe80:") end
     return not host:find(".", 1, true) or host:match("%.local$") or host:match("%.lan$") or host:match("%.home%.arpa$")
+        or host:match("%.ts%.net$") -- Tailscale encrypts underneath
 end
 
 --- The addresses to try for what was typed, best first.
