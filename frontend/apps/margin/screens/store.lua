@@ -81,11 +81,13 @@ end
 
 function Results:confirm(result)
     local book = result.candidate
+    local languages = app.service.requests:languageChoices({ book, unpack(result.others) })
+    local language = languages[1]
     kit.ask("Request " .. by({ title = book.title or book.displayTitle, authors = book.authors }) .. "?", {
         { "Cancel" },
         { "Request", function()
             local sent, err = app:busy("Sending your request", function()
-                return app.service.requests:submit(book, { others = result.others, queue_if_offline = true })
+                return app.service.requests:submit(book, { others = result.others, language = language, queue_if_offline = true })
             end)
             if not sent then return complain(err) end
             result.requested = true
@@ -101,7 +103,14 @@ function Results:confirm(result)
                 kit.ask("Can't reach your library right now. Potato sends this request at the next sync.", { { "OK" } })
             end
         end },
-    })
+    }, #languages > 1 and function(_, sheet)
+        local items = {}
+        for i, code in ipairs(languages) do items[i] = { code, Service.languageName(code) } end
+        return kit.segment(items, language, function(code)
+            language = code
+            sheet:update()
+        end)
+    end)
 end
 
 local function search(query)

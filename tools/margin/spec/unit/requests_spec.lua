@@ -117,6 +117,48 @@ describe("Margin BookOrbit requests", function()
         assert.are.same({ "epub" }, body.preferredFormats)
     end)
 
+    it("asks for the edition the reader can read", function()
+        local fr = { provider = "a", providerId = "1", title = "Dune", authors = { "Frank Herbert" }, language = "French",
+            isbn13 = "fr", coverUrl = "https://x/1.jpg", publishedYear = 1970, seriesIndex = "1" }
+        local bare = { provider = "b", providerId = "2", title = "Dune", authors = { "Frank Herbert" } }
+        local en = { provider = "c", providerId = "3", title = "DUNE", authors = { "Frank Herbert" }, language = "eng",
+            isbn13 = "en", seriesIndex = "2" }
+        local groups = Requests.group({ bare, fr, en })
+        assert.are.equal(1, #groups)
+        assert.are.equal(fr, groups[1].candidate)
+
+        local body = Requests.buildSubmission(fr, { others = { bare, en }, language = "en" })
+        assert.are.equal("en", body.isbn13)
+        assert.are.equal("en", body.language)
+        assert.are.equal(2, body.seriesIndex)
+        assert.are.equal(2, #body.metadataSources) -- not the French one: its ISBN would find a French file
+
+        body = Requests.buildSubmission({ provider = "a", providerId = "1", title = ("é"):rep(300), seriesIndex = "1.5",
+            subtitle = ("x"):rep(501), coverUrl = "/local.jpg" }, {})
+        assert.are.equal(("é"):rep(249), body.title)
+        assert.is_nil(body.seriesIndex or body.subtitle or body.coverUrl)
+    end)
+
+    it("only offers a choice of language when there is one", function()
+        local function records(...)
+            local list = {}
+            for i, language in ipairs({ ... }) do list[i] = { language = language ~= "" and language or nil } end
+            return list
+        end
+        local requests = svc.requests
+        assert.are.same({ "en" }, requests:languageChoices(records("fr", "fr")))
+        fake:on("GET", "/api/v1/user%-preferences/book%-requests", function()
+            return { status = 200, body = { settings = { defaultLanguage = "de" } } }
+        end)
+        assert(requests:poll())
+        assert.are.same({ "de" }, requests:languages())
+
+        requests:setLanguages({ "en", "fr", "de", "it" })
+        assert.are.same({ "fr" }, requests:languageChoices(records("fr-FR", "Spanish", "")))
+        assert.are.same({ "fr", "en" }, requests:languageChoices(records("en", "French", "fre")))
+        assert.are.same({ "en", "fr", "de" }, requests:languageChoices(records("", "es")))
+    end)
+
     it("submits a request and remembers it", function()
         fake:on("POST", "/api/v1/book%-requests", function(req)
             return { status = 201, body = { request = { id = 5, title = req.body.title, status = "pending", updatedAt = "t1" }, subscribed = false } }
@@ -125,6 +167,7 @@ describe("Margin BookOrbit requests", function()
         assert.are.equal("pending", result.request.margin_state)
         assert.are.equal("please", fake:last("POST", "/api/v1/book%-requests").body.note)
         assert.are.equal("Open Library", fake:last("POST", "/api/v1/book%-requests").body.metadataSources[1].providerLabel)
+        assert.are.equal("en", fake:last("POST", "/api/v1/book%-requests").body.language)
         assert.are.equal("pending", svc.requests:known()["5"].status)
     end)
 

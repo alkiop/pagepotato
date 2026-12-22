@@ -721,7 +721,8 @@ function kit.prompt(opts, on_done)
 end
 
 --- A sentence and up to two words. actions = { { label, fn }, ... }, primary last.
-function kit.ask(message, actions)
+-- choice(width, sheet), if any, returns a widget to show between them.
+function kit.ask(message, actions, choice)
     return kit.sheet(function(width, sheet)
         local buttons = kit.row{}
         for i, action in ipairs(actions) do
@@ -735,6 +736,7 @@ function kit.ask(message, actions)
         end
         return kit.col{
             kit.para(message, "body", width), kit.v("l"),
+            choice and kit.col{ choice(width, sheet), kit.v("l") } or kit.v(0),
             kit.spread(width, kit.h(0), buttons),
         }
     end)

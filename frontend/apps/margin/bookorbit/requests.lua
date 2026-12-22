@@ -39,6 +39,17 @@ Requests.RESULTS_PER_PROVIDER = 20
 Requests.MAX_METADATA_SOURCES = 20
 Requests.POLL_LIMIT = 50
 
+--- What "Request books in" offers: code, name, and the other codes sources use.
+Requests.LANGUAGES = {
+    { "en", "English", "eng" }, { "fr", "French", "fre", "fra" }, { "de", "German", "ger", "deu" },
+    { "es", "Spanish", "spa" }, { "it", "Italian", "ita" }, { "pt", "Portuguese", "por" }, { "nl", "Dutch", "dut", "nld" },
+    { "sv", "Swedish", "swe" }, { "da", "Danish", "dan" }, { "no", "Norwegian", "nor", "nb", "nn" }, { "fi", "Finnish", "fin" },
+    { "pl", "Polish", "pol" }, { "cs", "Czech", "cze", "ces" }, { "ro", "Romanian", "rum", "ron" }, { "ru", "Russian", "rus" },
+    { "uk", "Ukrainian", "ukr" }, { "el", "Greek", "gre", "ell" }, { "tr", "Turkish", "tur" }, { "ar", "Arabic", "ara" },
+    { "he", "Hebrew", "heb" }, { "hi", "Hindi", "hin" }, { "zh", "Chinese", "chi", "zho" }, { "ja", "Japanese", "jpn" },
+    { "ko", "Korean", "kor" },
+}
+
 function Requests.new(ctx)
     return setmetatable({ ctx = ctx }, Requests)
 end
@@ -61,6 +72,60 @@ function Requests.decorate(item)
     item.margin_state = Requests.label(item.status)
     item.fulfilled_book_id = Requests.fulfilledBookId(item)
     return item
+end
+
+---------------------------------------------------------------------------
+-- Languages
+---------------------------------------------------------------------------
+
+local language_codes = {}
+for _, language in ipairs(Requests.LANGUAGES) do
+    for _, name in ipairs(language) do language_codes[name:lower()] = language[1] end
+end
+
+--- "English", "eng" and "en-GB" -> "en". Nil when a record states no language.
+function Requests.languageCode(text)
+    local word = type(text) == "string" and text:lower():match("^%s*([^%s_%-,;(]+)")
+    return word and (language_codes[word] or word) or nil
+end
+
+function Requests.languageName(code)
+    for _, language in ipairs(Requests.LANGUAGES) do
+        if language[1] == code then return language[2] end
+    end
+    return code:upper()
+end
+
+--- The languages the reader wants books in. Until they choose: BookOrbit's own setting, or English.
+function Requests:languages()
+    return self.ctx.store:ns("settings").request_languages
+        or { self.ctx.store:ns("requests").default_language or "en" }
+end
+
+function Requests:setLanguages(codes)
+    self.ctx.store:ns("settings").request_languages = codes
+    self.ctx.store:markDirty()
+    self.ctx.store:save()
+end
+
+--- The languages worth asking for a book in, likeliest first. A request carries one, and
+-- BookOrbit refuses files in any other: more than one here means the reader has to say.
+function Requests:languageChoices(records)
+    local wanted, count = self:languages(), {}
+    for _, record in ipairs(records) do
+        local code = Requests.languageCode(record.language)
+        if code then count[code] = (count[code] or 0) + 1 end
+    end
+    local choices = {}
+    for _, code in ipairs(wanted) do
+        if count[code] then
+            local at = #choices + 1
+            while at > 1 and count[choices[at - 1]] < count[code] do at = at - 1 end
+            table.insert(choices, at, code)
+        end
+    end
+    if #choices == 0 then choices = wanted end
+    return { unpack(choices, 1, 3) }
 end
 
 ---------------------------------------------------------------------------
@@ -162,6 +227,26 @@ end
 -- Availability and submission
 ---------------------------------------------------------------------------
 
+-- BookOrbit's limits, in bytes here, so never over them.
+local function titleOf(record)
+    local title = record.displayTitle or record.title or ""
+    return #title > 500 and title:sub(1, 500):gsub("[\192-\255][\128-\191]*$", "") or title
+end
+local function within(text, limit)
+    return type(text) == "string" and #text <= limit and text or nil
+end
+
+-- The most telling record first: an ISBN finds the right book, the rest is for show.
+local function bestFirst(records)
+    local best, best_score = 1, -1
+    for i, record in ipairs(records) do
+        local score = ((record.isbn13 or record.isbn10) and 4 or 0) + (record.coverUrl and 2 or 0) + (record.publishedYear and 1 or 0)
+        if score > best_score then best, best_score = i, score end
+    end
+    table.insert(records, 1, table.remove(records, best))
+    return records
+end
+
 --- items: list of { title, author?, isbn13?, providerKey?, providerId? } (max 50).
 -- Returns a list aligned with items of { ownedBookId, existingRequestId,
 -- existingRequestStatus, alreadySubscribed }, or nil, Error.
@@ -189,12 +274,12 @@ function Requests:availability(items, media_kind)
 end
 
 --- The same book as several providers describe it, once: { { candidate, others }, ... }
--- in the order the providers answered. At most 50, what availability() takes.
+-- in the order the providers answered, led by the most complete record. At most 50, what availability() takes.
 function Requests.group(candidates)
     local groups, by_key = {}, {}
     for _, candidate in ipairs(candidates) do
         local function fold(text) return (tostring(text or ""):lower():gsub("[%s%p]+", " "):gsub("^ ", ""):gsub(" $", "")) end
-        local title = fold(candidate.title or candidate.displayTitle)
+        local title = fold(titleOf(candidate))
         if title ~= "" then
             local key = title .. "\0" .. fold(candidate.authors and candidate.authors[1])
             if by_key[key] then
@@ -205,12 +290,16 @@ function Requests.group(candidates)
             end
         end
     end
+    for _, group in ipairs(groups) do
+        local records = bestFirst({ group.candidate, unpack(group.others) })
+        group.candidate, group.others = records[1], { unpack(records, 2) }
+    end
     return groups
 end
 
 function Requests.availabilityItem(candidate)
     return {
-        title = candidate.title or candidate.displayTitle or "",
+        title = titleOf(candidate),
         author = candidate.authors and candidate.authors[1] or nil,
         isbn13 = candidate.isbn13,
         providerKey = candidate.provider,
@@ -229,7 +318,8 @@ end
 -- web request form does (metadataSources from the chosen candidate and others
 -- describing the same book).
 -- opts: note, preferred_formats, others (more candidates of the same book),
---   provider_labels ({ key = label }).
+--   provider_labels ({ key = label }), language (a code; records of editions in
+--   another language are left out, or their ISBNs would find those).
 function Requests.buildSubmission(candidate, opts)
     opts = opts or {}
     local labels = opts.provider_labels or {}
@@ -240,6 +330,13 @@ function Requests.buildSubmission(candidate, opts)
             table.insert(list, other)
         end
     end
+    local readable = {}
+    for _, record in ipairs(list) do
+        local code = Requests.languageCode(record.language)
+        if not code or code == opts.language then table.insert(readable, record) end
+    end
+    list = bestFirst(#readable > 0 and readable or list)
+    candidate = list[1]
     for index = 1, math.min(#list, Requests.MAX_METADATA_SOURCES) do
         local item = list[index]
         table.insert(sources, {
@@ -250,19 +347,19 @@ function Requests.buildSubmission(candidate, opts)
             isbn13 = item.isbn13,
         })
     end
-    local title = candidate.title or candidate.displayTitle
+    local series_index = tonumber(candidate.seriesIndex) -- text, such as "2" or "1.5"
     local body = {
         mediaKind = "ebook",
-        title = title,
-        subtitle = candidate.subtitle,
+        title = titleOf(candidate),
+        subtitle = within(candidate.subtitle, 500),
         authors = candidate.authors,
-        seriesName = candidate.seriesName,
-        seriesIndex = type(candidate.seriesIndex) == "number" and candidate.seriesIndex % 1 == 0 and candidate.seriesIndex or nil,
+        seriesName = within(candidate.seriesName, 500),
+        seriesIndex = series_index and series_index >= 0 and series_index % 1 == 0 and series_index or nil,
         isbn10 = candidate.isbn10,
         isbn13 = candidate.isbn13,
         publishedYear = candidate.publishedYear,
-        language = candidate.language,
-        coverUrl = type(candidate.coverUrl) == "string" and candidate.coverUrl:match("^https?://") and candidate.coverUrl or nil,
+        language = opts.language,
+        coverUrl = within(candidate.coverUrl, 2048) and candidate.coverUrl:match("^https?://") and candidate.coverUrl or nil,
         providerKey = candidate.provider,
         providerId = tostring(candidate.providerId),
         metadataSources = sources,
@@ -280,6 +377,7 @@ function Requests:submit(candidate, opts)
     if not (candidate.title or candidate.displayTitle) then
         return nil, Errors.new("invalid_input", { message = "candidate has no title" })
     end
+    opts.language = opts.language or self:languageChoices({ candidate, unpack(opts.others or {}) })[1]
     if not opts.provider_labels then opts.provider_labels = self:providers() or {} end
     local body = Requests.buildSubmission(candidate, opts)
     local result, err = self.ctx.http:call("POST", "/book-requests", { auth = "key", body = body })
@@ -396,6 +494,10 @@ function Requests:poll()
     if not page then return nil, err end
     local known = self:known()
     local state = self.ctx.store:ns("requests")
+    if not self.ctx.store:ns("settings").request_languages then
+        local prefs = self.ctx.http:call("GET", "/user-preferences/book-requests", { auth = "key" })
+        if prefs then state.default_language = Requests.languageCode((prefs.settings or {}).defaultLanguage) end
+    end
     -- The first poll on a device only learns what exists: requests fulfilled
     -- before Margin was set up are not downloaded wholesale.
     local seeding = not state.seeded

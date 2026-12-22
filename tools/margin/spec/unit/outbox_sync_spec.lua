@@ -182,7 +182,7 @@ describe("Margin BookOrbit sync", function()
             local name = req.path:match("/plugin/([%w%-]+)") or req.path:match("/api/v1/([%w%-]+)")
             if order[#order] ~= name then table.insert(order, name) end
         end
-        assert.are.same({ "version", "match-check", "page-stats", "annotations", "book-states", "progress", "catalog", "book-requests", "sweeps" }, order)
+        assert.are.same({ "version", "match-check", "page-stats", "annotations", "book-states", "progress", "catalog", "book-requests", "user-preferences", "sweeps" }, order)
         assert.are.equal(1, fake:last("POST", "/api/v1/koreader/plugin/sweeps").body.booksMatched)
         assert.are.equal(11, fake:last("POST", "/api/v1/koreader/plugin/page%-stats").body.books[1].bookFileId)
         -- The same positions are not pushed twice.

@@ -4,6 +4,7 @@ local Device = require("device")
 local NetworkMgr = require("ui/network/manager")
 local Checklist = require("apps/margin/screens/checklist")
 local Defaults = require("apps/margin/reader/defaults")
+local Requests = require("apps/margin/bookorbit/requests")
 local app = require("apps/margin/app")
 local hooks = require("apps/margin/hooks")
 local kit = require("apps/margin/kit")
@@ -174,6 +175,40 @@ function Reading:build(width)
 end
 
 ---------------------------------------------------------------------------
+-- Request books in
+---------------------------------------------------------------------------
+
+local Languages = kit.Screen:extend{ title = "Request books in" }
+
+local function languageNames()
+    local names = {}
+    for i, code in ipairs(app.service.requests:languages()) do names[i] = Requests.languageName(code) end
+    return table.concat(names, ", ")
+end
+
+--- The chosen ones first; the order stays put while the page is open.
+function Languages:setup()
+    self.codes = { unpack(app.service.requests:languages()) }
+    for _, language in ipairs(Requests.LANGUAGES) do
+        if not util.arrayContains(self.codes, language[1]) then table.insert(self.codes, language[1]) end
+    end
+end
+
+function Languages:build(width, height)
+    local chosen = app.service.requests:languages()
+    return kit.list(self, width, height, self.codes, function(code)
+        local at = util.arrayContains(chosen, code)
+        return kit.choice(width, Requests.languageName(code), at, function()
+            if at and #chosen == 1 then return end
+            local codes = { unpack(chosen) }
+            if at then table.remove(codes, at) else table.insert(codes, code) end
+            app.service.requests:setLanguages(codes)
+            self:update()
+        end)
+    end)
+end
+
+---------------------------------------------------------------------------
 -- About
 ---------------------------------------------------------------------------
 
@@ -238,6 +273,7 @@ function Settings:build(width)
         kit.item(width, "Light", lightValue(), page(Light)),
         kit.item(width, "Sleep and power", timeout and timeout .. " min", page(Sleep)),
         kit.item(width, "Reading", Defaults.get("font"), page(Reading)),
+        kit.item(width, "Request books in", languageNames(), page(Languages)),
         kit.item(width, "Sync", kit.ago(app.service.store:ns("sync").last_sync_at), file("settings_sync")),
         kit.item(width, "Storage", free and util.getFriendlySize(free) .. " free", file("settings_storage")),
         kit.item(width, "Updates", app.updater:available() and "Available" or nil, file("settings_updates")),

@@ -46,6 +46,9 @@ READ_STATUSES = ("unread", "want_to_read", "reading", "on_hold", "read", "abando
 FROM_DEVICE = {"reading": "reading", "complete": "read", "abandoned": "abandoned"}
 TO_DEVICE = {"read": "complete", "skimmed": "complete", "on_hold": "abandoned", "abandoned": "abandoned"}
 ACTIVE_REQUESTS = ("pending", "approved", "searching", "grabbed", "downloading", "importing", "needs_review")
+REQUEST_FIELDS = {"mediaKind", "title", "subtitle", "authors", "seriesName", "seriesIndex", "isbn10", "isbn13", "publishedYear",
+                  "language", "coverUrl", "providerKey", "providerId", "metadataSources", "note", "preferredFormats",
+                  "targetLibraryId", "targetFolderId", "targetBookId"}  # userId and selfServe need permissions Potato never has
 FILTERS = {"q", "readStatus", "format", "ids", "libraryId", "collectionId", "smartScopeId", "author", "series", "seriesId"}
 BOOK_PARAMS = FILTERS | {"page", "offset", "size", "sort", "order", "buckets"}
 DEMO = None  # the demo module, when running with --demo
@@ -216,7 +219,8 @@ class State:
     # ---- requests ----
     def candidate(self, work):
         """A metadata search result. coverUrl is a path until the handler knows the host."""
-        fields = {"provider": "openlibrary", "providerId": "mock-" + hashlib.md5(work["title"].encode()).hexdigest()[:8],
+        fields = {"provider": "openLibrary",
+                  "providerId": "mock-" + hashlib.md5((work["title"] + work.get("language", "")).encode()).hexdigest()[:8],
                   "title": work["title"], "authors": work["authors"], "description": work.get("about"),
                   "publishedYear": work["year"], "language": work.get("language", "en"), "seriesName": work.get("series"),
                   "seriesIndex": work.get("index"), "genres": work.get("genres"),
@@ -229,7 +233,7 @@ class State:
         item = {"id": self.next_request, "userId": 1, "requesterUsername": "ann", "requesterName": "Ann Reader",
                 "mediaKind": body.get("mediaKind", "ebook"), "status": status, "title": body["title"],
                 "authors": body.get("authors") or [], "seriesIndex": int(index) if index is not None else None,
-                "providerKey": body.get("providerKey") or body.get("provider"), "providerId": body["providerId"],
+                "providerKey": body.get("providerKey") or body.get("provider"), "providerId": body.get("providerId"),
                 "metadataSources": body.get("metadataSources") or [], "preferredFormats": body.get("preferredFormats") or ["epub"],
                 "matchedBookId": None, "targetBookId": None, "statusReason": None, "failureCode": None, "failureMeta": None,
                 "decisionNote": None, "decidedAt": None, "decidedByUserId": None, "decidedByUsername": None, "decidedByName": None,
@@ -678,9 +682,11 @@ class Handler(BaseHTTPRequestHandler):
                      for b in books[page * size:(page + 1) * size]]
             return self.send(200, {"items": items, "total": len(books), "page": page, "size": size})
         if path == "/metadata-fetch/providers":
-            return self.send(200, [{"key": "openlibrary", "label": "Open Library"}])
+            return self.send(200, [{"key": "openLibrary", "label": "Open Library"}])
         if path == "/metadata-fetch/stream":
             return self.search(query)
+        if path == "/user-preferences/book-requests":
+            return self.send(200, {"settings": {"defaultLanguage": None}})
         if path == "/book-requests/availability":
             out = []
             for item in body.get("items", []):
@@ -695,8 +701,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"pending": statuses.count("pending"), "active": active, "mine": active,
                                    "mineTotal": len(statuses), "allTotal": len(statuses)})
         if path == "/book-requests" and self.command == "POST":
-            if not body.get("title") or not body.get("providerId"):
-                return self.error(400, "title and providerId are required")
+            only(body, REQUEST_FIELDS)
+            if not body.get("title") or body.get("mediaKind") not in ("ebook", "audiobook"):
+                return self.error(400, "title and mediaKind are required")
+            if not isinstance(body.get("seriesIndex", 0), int):
+                return self.error(400, "seriesIndex must be an integer number")
             existing = self.active_request(body)
             return self.send(201, {"request": self.request_json(existing or STATE.add_request(body)), "subscribed": bool(existing)})
         if path == "/book-requests":
@@ -746,10 +755,10 @@ class Handler(BaseHTTPRequestHandler):
                      if all(word in fold(" ".join([w["title"], w.get("series") or ""] + w["authors"])) for word in words)]
         else:
             title = query.get("title", "Untitled")
-            found = [{"provider": "openlibrary", "providerId": "OL%d" % i, "title": t, "authors": ["Some Author"]}
+            found = [{"provider": "openLibrary", "providerId": "OL%d" % i, "title": t, "authors": ["Some Author"]}
                      for i, t in enumerate((title, title + " II"), 1)]
         found = found[:number(query, "resultsPerProvider", 20)]
-        events = 'event: provider-status\ndata: {"provider":"openlibrary","outcome":"ok"}\n\n'
+        events = 'event: provider-status\ndata: {"provider":"openLibrary","outcome":"ok"}\n\n'
         events += "".join("data: %s\n\n" % json.dumps(self.with_cover(c)) for c in found)
         self.send(200, raw=events.encode(), ctype="text/event-stream")
 

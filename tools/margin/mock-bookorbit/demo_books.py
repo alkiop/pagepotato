@@ -348,6 +348,8 @@ CANDIDATES = [
     dict(title="The Invisible Man", authors=["H. G. Wells"], year=1897, cover=None),
     dict(title="Kidnapped", authors=["Robert Louis Stevenson"], year=1886, cover=("hills", "#e3d5b8", "#2f3a35", "#7a8f5a")),
     dict(title="Little Women", authors=["Louisa May Alcott"], year=1868, cover=("checks", "#f2e6dc", "#5a3a3a", "#c98b8b")),
+    dict(title="Les Misérables", authors=["Victor Hugo"], year=1862, language="fr", cover=None),
+    dict(title="Les Misérables", authors=["Victor Hugo"], year=1887, language="English", cover=None),
     dict(title="War and Peace", authors=["Leo Tolstoy"], year=1869, cover=("type", "#33415c", "#f1ede2", "#c5a45b")),
 ]
 
