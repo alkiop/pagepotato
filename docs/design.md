@@ -54,7 +54,15 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet.
 
-**Reader.** Page only, with a quiet footer. Tap the top or centre: a top bar (back, title, search, bookmark) and a bottom sheet (scrubber with chapter ticks; Contents, Highlights, Aa, Light). Panels replace the bottom sheet; tapping the page closes everything.
+**Reader.** Page only, with a quiet footer. Everything follows the Kindle's map, so nothing has to be learned:
+
+- *Tap the top or centre*: one toolbar and one place bar. The toolbar is a single row of icons with a small word under each: Back at the left; Aa, Contents, Notes, Search, Bookmark at the right. The place bar at the bottom holds only where you are: chapter, scrubber with chapter ticks, "Page 38 of 84 · 45%", and after a jump, a way back to the page you left. No actions there. Tap the page to close both.
+- *Swipe down from the top*, on any screen: quick settings, a sheet from the top edge with brightness, warmth, Wi-Fi, Sync now, All settings. The same sheet opens from the status icons on the tabs. Light lives here and nowhere else in the reader.
+- *Aa*: one bottom sheet, no sub-pages. Size as a small A and a large A with steps between; font names each in its own face; spacing, margins and alignment as rows of three or so pictured choices. The page above changes at once.
+- *Select text*: a small bar of icons with words appears next to the selection, above it or below it, never over it: Highlight, Note, Copy, and Look up when a dictionary is installed. Tapping a highlight shows the same bar with Note and Remove.
+- *Notes list*: tapping a row goes to the page. Editing and removing happen from the highlight itself, or by holding the row.
+
+At most five actions are visible at any time.
 
 **Sheets** rise from the bottom edge with a black line on top, white, full width. One at a time. Confirmations are sheets with a sentence and two words.
 
