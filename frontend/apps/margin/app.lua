@@ -29,7 +29,7 @@ function App:start()
         end },
     })
     self.service.ctx.local_books = require("apps/margin/reader/sync").provider(self.service)
-    require("apps/margin/reader/defaults").setup()
+    require("apps/margin/reader/reader").prepare()
     self.books = Books.new(self.service)
     self.updater = require("apps/margin/updater").new({
         transport = self.service.http.transport, json = self.service.ctx.json, fs = self.service.ctx.fs,

@@ -16,11 +16,11 @@ local Defaults = {}
 Defaults.LEVELS = {
     size = { 14, 16, 18, 20, 22, 24, 27, 30, 34, 39, 45 },
     line_spacing = { 75, 82, 90, 100, 112, 125 },
-    margins = { 12, 22, 34, 46, 60 },
+    margins = { 12, 22, 32, 46, 60 },
     refresh_every = { 1, 6, 12, 30 },
 }
 
-local FIRST = { size = 20, line_spacing = 90, margins = 34, refresh_every = 6 }
+local FIRST = { size = 20, line_spacing = 90, margins = 32, refresh_every = 6 }
 local KEYS = { size = "copt_font_size", line_spacing = "copt_line_spacing", refresh_every = "full_refresh_count" }
 local FONT_DIR = "./frontend/apps/margin/fonts"
 -- The two ends of a page. The bottom one holds the footer.
@@ -102,6 +102,13 @@ function Defaults.setup()
     -- Footnotes open in place; a held word gets the same sheet as a passage.
     G:makeTrue("footnote_link_in_popup")
     G:makeTrue("highlight_action_on_single_word")
+    -- Highlighter tints as quiet as the rest; each is still a clear gray without colour.
+    local tints = {}
+    for name, code in pairs({
+        yellow = "#F0DC96", orange = "#F0C9A0", red = "#EBBDB2", green = "#BAD8C1",
+        olive = "#D5DDA8", cyan = "#B5DADD", blue = "#BBD0E9", purple = "#D8C3E2",
+    }) do tints[name] = { code = code } end
+    G:saveSetting("highlight_custom_colors", tints)
     G:saveSetting("notification_sources_to_show_mask", 0)
 end
 
@@ -109,7 +116,7 @@ end
 function Defaults.fonts()
     Defaults.setup()
     local cre = require("document/credocument"):engineInit()
-    local mine, own = {}, { ["Literata"] = 1, ["Noto Serif"] = 2, ["Noto Sans"] = 3 }
+    local mine, own = {}, { ["Literata"] = 1, ["Bitter"] = 2, ["Noto Serif"] = 3, ["Noto Sans"] = 4 }
     local out = {}
     for _, name in ipairs(cre.getFontFaces()) do
         local file, index = cre.getFontFaceFilenameAndFaceIndex(name)
@@ -119,7 +126,7 @@ function Defaults.fonts()
             elseif file:sub(1, 2) ~= "./" then table.insert(out, entry) end
         end
     end
-    for i = 3, 1, -1 do
+    for i = 4, 1, -1 do
         if mine[i] then table.insert(out, 1, mine[i]) end
     end
     return out
