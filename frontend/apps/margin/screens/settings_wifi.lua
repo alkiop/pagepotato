@@ -155,7 +155,10 @@ function Panel:build(width, height)
     local content = kit.col{
         kit.item(width, "Wi-Fi", self.on and "On" or "Off", function() self:toggle() end),
     }
-    if not self.on then return content end
+    if not self.on then
+        table.insert(content, kit.note(width, "Books on this device still open. Syncing and downloads wait until Wi-Fi is on."))
+        return content
+    end
     if not self.ready then
         table.insert(content, kit.v("m"))
         table.insert(content, kit.para("Android only lists nearby networks while location is on. Potato doesn't use or store your location.",

@@ -283,8 +283,8 @@ local function quoteRow(width, text, note, meta, on_tap, on_hold)
     local quote = kit.para(text, "prose", width, { lines = 2 })
     local missing = 2 * quote:getLineHeight() - quote:getSize().h
     return kit.tap(kit.col{
-        kit.v("m"), quote, kit.v(math.max(0, missing) + theme.gap.s),
-        kit.spread(width, gray, meta), kit.v("m"), kit.rule(width),
+        kit.v("m"), quote, kit.v("s"),
+        kit.spread(width, gray, meta), kit.v(math.max(0, missing) + theme.gap.m), kit.rule(width),
     }, on_tap, on_hold)
 end
 

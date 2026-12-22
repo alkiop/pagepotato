@@ -17,7 +17,7 @@ local STEPS = {
     { "Use Potato as the home screen", "The Home button then always brings you here.",
         system.isDefaultHome, system.requestHome },
     { "Allow access to files", "Your books are stored on this device.", permission("storage") },
-    { "Allow changing the sleep time", "Settings, Sleep and power uses it.", permission("write_settings") },
+    { "Allow changing the sleep time", "Settings, Sleep uses it.", permission("write_settings") },
     { "Allow installing updates", "Only for new versions of Potato, and only when you say so.", permission("install") },
     -- Nothing tells an app whether this one is done, so the reader does.
     { "Turn off gestures and the navigation ball", "In the device settings, so a swipe always turns the page.",
