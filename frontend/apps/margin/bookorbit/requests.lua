@@ -552,7 +552,10 @@ end
 
 function Requests:checkRight(right, err)
     local user = self.ctx.auth:validateKey()
-    if user then self:setRights(user) end
+    if user then
+        self:setRights(user)
+        self.ctx.store:save()
+    end
     if not self:rights()[right] then err.code = "RIGHT_WITHDRAWN" end
 end
 
@@ -570,7 +573,7 @@ function Requests:queue()
 end
 
 --- Where a book can go: { { id, name }, ... }, BookOrbit's own choice first, and whether it has one.
-function Requests:libraries()
+function Requests:libraries(media_kind)
     local all, err = self.ctx.http:call("GET", "/libraries", { auth = "key" })
     if not all then return nil, err end
     local defaults
@@ -578,7 +581,7 @@ function Requests:libraries()
     if not defaults then return nil, err end
     local libraries, has_default = {}, false
     for _, library in ipairs(all) do
-        local default = library.id == (defaults.ebook or {}).libraryId
+        local default = library.id == (defaults[media_kind or "ebook"] or {}).libraryId
         has_default = has_default or default
         if default or not library.readOnly then
             table.insert(libraries, default and 1 or #libraries + 1, { id = library.id, name = library.name })

@@ -353,10 +353,10 @@ CANDIDATES = [
     dict(title="War and Peace", authors=["Leo Tolstoy"], year=1869, cover=("type", "#33415c", "#f1ede2", "#c5a45b")),
 ]
 
-# (title, status, asked days ago, last change days ago, note from the approver or status reason)
+# (title, status, asked days ago, last change days ago, note from the reader, the approver, or a status reason)
 REQUESTS = [
     ("The Road to Oz", "pending", 0.1, 0.1, None),
-    ("Middlemarch", "pending", 1.5, 1.5, None),
+    ("Middlemarch", "pending", 1.5, 1.5, "An edition with notes, if you can find one."),
     ("The Return of Sherlock Holmes", "approved", 2, 1, None),
     ("Thuvia, Maid of Mars", "downloading", 3, 0.2, None),
     ("Emma", "needs_review", 4, 3.5, None),

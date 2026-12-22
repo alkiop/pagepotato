@@ -209,7 +209,7 @@ class State:
             item = self.add_request(dict(self.candidate(works[title]), title=title), status)
             decided = iso(self.now - changed * 86400) if status != "pending" else None
             item.update(createdAt=iso(self.now - asked * 86400), updatedAt=iso(self.now - changed * 86400), decidedAt=decided)
-            item["decisionNote" if status == "rejected" else "statusReason"] = note
+            item[{"rejected": "decisionNote", "pending": "note"}.get(status, "statusReason")] = note
             if status == "failed":
                 item["failureCode"] = "ALL_TRIED"
             if status == "available":

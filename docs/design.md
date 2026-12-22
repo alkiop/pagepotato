@@ -52,6 +52,8 @@ Covers are 2:3 in every layout. Artwork with another ratio is fitted and bottom-
 
 **Store.** Discover / Requests / Uploads segment, search field. Discover: a shelf of four with Get or On device, genres. Requests: results and your requests with their status in words: Waiting, Approved, On its way, Being checked, Ready, Declined, Couldn't get it. Plain text at the right edge, no colour, icon or percentage; tapping a row gives the sentence behind the word. Results say By title or By author, with the other search at the right end.
 
+**Requests, for people who approve them.** Only for accounts that may; nobody else sees a trace of it. My requests gets To handle (5) at its right, which swaps the list for everybody's waiting requests, oldest first, "Author · for Name" under the title. Approve? opens a sheet: who asks for what, their note in quotes, where it goes (a choice when there are several libraries), Decline and Approve. Declining offers a reason and needs none. If someone else was faster, Potato says so and shows the list as it is. If the right is withdrawn, it says that once and the list is gone.
+
 **Settings.** Rows: label left, current value right. Rows open a pushed screen or a sheet. Request books in: a checklist of languages, chosen ones first, at least one stays on.
 
 **Reader.** Page only, with a quiet footer. Everything follows the Kindle's map, so nothing has to be learned:

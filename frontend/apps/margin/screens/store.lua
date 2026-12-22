@@ -2,6 +2,7 @@
 
 local CenterContainer = require("ui/widget/container/centercontainer")
 local Geom = require("ui/geometry")
+local Handle = require("apps/margin/screens/handle")
 local LeftContainer = require("ui/widget/container/leftcontainer")
 local Library = require("apps/margin/screens/library")
 local Service = require("apps/margin/bookorbit/requests")
@@ -10,26 +11,7 @@ local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
 local theme = require("apps/margin/theme")
 
-local function explain(err)
-    local kind = err and err.kind
-    if err and err.code == "SUBMIT_DESTINATION_REQUIRED" then
-        return "BookOrbit doesn't know which library requested books go in. An administrator can choose one in its request settings."
-    elseif err and err.code == "BOOK_REQUEST_NOT_CANCELLABLE" then
-        return "This request is already finished. The next sync shows how it went."
-    elseif kind == "forbidden" then
-        return "Your BookOrbit account or API key isn't allowed to do this. An administrator can change that."
-    elseif kind == "invalid_request" then
-        return "BookOrbit didn't accept this request."
-    end
-    return app.explain(err)
-end
-
-local function complain(err) kit.ask(explain(err), { { "OK" } }) end
-
-local function by(item)
-    local author = (item.authors or {})[1]
-    return author and item.title .. " by " .. author or item.title
-end
+local explain, complain, by = Handle.explain, Handle.complain, Handle.by
 
 --- As many rows as fit, and the pager under them. Sets screen.pages.
 local function pagedRows(screen, items, width, height, row)
@@ -167,16 +149,40 @@ end
 
 local Store = kit.Screen:extend{ tab = "store", title = "Store", page = 1, turn = turn, segment = "discover" }
 
-function Store:setup()
+function Store:setup() self:load(0.2) end
+
+--- Gets the reader's requests, and for approvers what waits for them, in a moment.
+function Store:load(delay)
     if not app.books:reachable() then return end
+    if self.fetch then UIManager:unschedule(self.fetch) end
     self.fetch = function()
         self.fetch = nil
-        local list, err = app.service.requests:list({ limit = Service.POLL_LIMIT })
+        local requests = app.service.requests
+        local list, err = requests:list({ limit = Service.POLL_LIMIT })
         if list then app.books:setRequests(list.items or {}) else app.books:noteFailure(err) end
         self.problem = err and err.kind == "forbidden" and explain(err) or nil
+        local queue_err
+        if list and requests:rights().approve then self.queue, queue_err = requests:queue() end
+        if not requests:rights().approve then self.queue = nil end
         self:update()
+        if queue_err and queue_err.code == "RIGHT_WITHDRAWN" then complain(queue_err) end
     end
-    UIManager:scheduleIn(0.2, self.fetch)
+    UIManager:scheduleIn(delay, self.fetch)
+end
+
+--- Shows a request as BookOrbit answered; without one, asks for the lists again.
+function Store:handled(item)
+    if not item then return self:load(0) end
+    local queue, items = {}, {}
+    for _, other in ipairs(self.queue or {}) do
+        other = other.id == item.id and item or other
+        if app.service.requests:task(other) then table.insert(queue, other) end
+    end
+    for _, other in ipairs(app.books:requests()) do table.insert(items, other.id == item.id and item or other) end
+    app.books:setRequests(items)
+    self.queue = self.queue and queue
+    self:update()
+    if item.status == "approved" then self:load(3) end -- BookOrbit may start fetching by itself
 end
 
 function Store:onCloseWidget()
@@ -188,11 +194,15 @@ end
 function Store:change(item, message, fn)
     local ok, err = app:busy(message, fn)
     if not ok then return complain(err) end
-    local items = {}
-    for _, other in ipairs(app.books:requests()) do
-        if other.id ~= item.id then table.insert(items, other) end
+    local function without(list)
+        local items = {}
+        for _, other in ipairs(list) do
+            if other.id ~= item.id then table.insert(items, other) end
+        end
+        return items
     end
-    app.books:setRequests(items)
+    app.books:setRequests(without(app.books:requests()))
+    self.queue = self.queue and without(self.queue)
     self:update()
 end
 
@@ -350,18 +360,35 @@ function Store:discover(width, height)
     return content
 end
 
+local TASKS = { approve = "Approve?" }
+
 function Store:requests(width, height)
-    local items = self:items()
+    local queue = self.queue or {}
+    local handling = self.handling and self.queue
+    local items = handling and queue or self:items()
+    local other = handling and "My requests" or #queue > 0 and "To handle (" .. #queue .. ")" or nil
+    local label = (other or #items > 0) and kit.section(width, handling and "To handle" or "My requests", other, function()
+        self.handling, self.page = not self.handling, 1
+        self:update()
+    end) or kit.v("m")
     if self.problem or #items == 0 then
-        return kit.col{ kit.v("m"), kit.para(self.problem or
+        return kit.col{ label, kit.para(self.problem or handling and "Nothing waits for you." or
             "You have no requests. Find a book your library doesn't have, and it downloads here once it's approved.", "body", width) }
     end
-    local label = kit.section(width, "My requests")
     return kit.col{ label, pagedRows(self, items, width, height - label:getSize().h, function(item, row_h)
+        local task = not item.queued and app.service.requests:task(item)
+        if not handling and task == "approve" then task = nil end
+        local subtitle = table.concat(item.authors or {}, ", ")
+        if handling then
+            subtitle = subtitle .. (subtitle ~= "" and " · " or "") .. (item.mediaKind == "audiobook" and "Audiobook · " or "") .. "for " .. item.requesterName
+        end
         return kit.entry(width, row_h, {
-            title = item.title, subtitle = table.concat(item.authors or {}, ", "),
-            right = item.queued and "Not sent yet" or (Service.describe(item)),
-        }, function() self:tapped(item) end)
+            title = item.title, subtitle = subtitle,
+            right = item.queued and "Not sent yet" or TASKS[task] or (Service.describe(item)),
+        }, function()
+            if task == "approve" then return Handle.approve(item, function(answer) self:handled(answer) end) end
+            self:tapped(item)
+        end)
     end) }
 end
 
