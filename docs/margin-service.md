@@ -11,6 +11,7 @@ One Lua module tree, `frontend/apps/margin/bookorbit/`, rewritten from the offic
 | `http.lua`, `transport_luasocket.lua`, `errors.lua`, `json.lua`, `sse.lua` | HTTP client (two auth schemes, same-host redirects, typed errors incl. 401/403/429 + Retry-After, `API_KEY_*`), LuaSocket transport, SSE parser |
 | `capabilities.lua`, `auth.lua` | `GET /koreader/plugin/version`; `auth:validateAll()` checks `/auth/me` and `/koreader/users/auth` |
 | `catalog.lua`, `delivery.lua` | Dashboard, books, detail, thumbnails (ETag), read status, rating, manifest; resumable ranged download, hash check, bookId/fileId/path/partial-MD5 map, `Delivery.sizeOf(file)` for M5's Wi-Fi rule |
+| `goals.lua` | Streak, minutes, yearly goal and achievements: refreshed at the end of a sweep, `summary()` answers offline with this device's own reading added (`local_minutes` dependency); `setYearlyGoal`, `setDailyMinutes` |
 | `progress.lua`, `annotations.lua`, `stats.lua`, `states.lua` | kosync progress + bulk + newer-remote decision, highlight exchange/ack/pending, reading sessions, book states |
 | `requests.lua` | Metadata search (SSE), availability, submit, list/get/summary, cancel/dismiss, status mapping, `poll()` / `pollAndDeliver()` |
 | `outbox.lua`, `sync.lua`, `coordinator.lua` | Offline queue with backoff, open/close/sweep orchestration, job priority (lifecycle > manual > auto) |

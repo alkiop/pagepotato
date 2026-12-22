@@ -285,7 +285,7 @@ Captured from the live server. "KO" is the sync login, "Key" the API key.
 - Days are cut in the time zone stored in the reader's BookOrbit account settings, UTC if none. A day counts for the streak with any reading at all, so BookOrbit's streak does not depend on a minutes goal.
 - `readingYear` covers more than the calendar year; count only dates in the current year.
 
-**Yearly goal.** Read from `readingGoal.goalBooks`. Write with `PATCH /users/me/settings` (Key, needs a **write** key, no extra permission): `{"settings": {"dashboardConfig": {"readingGoal": 24}}}`. **The server replaces `dashboardConfig` as a whole**: sending only `readingGoal` was seen to erase the reader's web dashboard widgets and library choice. Always read `settings.dashboardConfig` from `GET /auth/me` first, change `readingGoal` in it, and send all of it. Leave `readingGoal` out to clear the goal.
+**Yearly goal.** Read from `readingGoal.goalBooks`. Write with `PATCH /users/me/settings` (Key, needs a **write** key, no extra permission): `{"settings": {"dashboardConfig": {"readingGoal": 24}}}`. **The server replaces `dashboardConfig` as a whole**: sending only `readingGoal` was seen to erase the reader's web dashboard widgets and library choice. Always read `settings.dashboardConfig` from `GET /auth/me` first, change `readingGoal` in it, and send all of it. `"readingGoal": null` clears the goal.
 
 **Daily minutes goal.** BookOrbit has none. It is a setting on the device.
 
@@ -316,7 +316,7 @@ Captured from the live server. "KO" is the sync login, "Key" the API key.
 | Streak, seven days, longest | `dashboard.readingStreak` + `readingYear`, merged with this device's own minutes | next sync | today's reading still counts | 0 days, empty week |
 | Today, daily goal | `readingYear` last day, or this device's minutes if larger; goal is a device setting (30 min) | next sync / every opening | works | 0 of 30 min |
 | Yearly goal | `dashboard.readingGoal` | next sync | last known | "Tap Edit goals…" and the count of books read |
-| Edit yearly goal | `GET /auth/me`, `PATCH /users/me/settings` (write key) | — | not saved, says so | says the key must allow changes |
+| Edit yearly goal | `GET /auth/me`, `PATCH /users/me/settings` (write key) | — | not saved, says so | with a read-only key: says the key must allow changes |
 | Time read | `readingYear.minutes` by month and week | next sync | works | flat baselines |
 | Achievements | `dashboard.achievements` | next sync | last known | the section is left out |
 | Discover | `/dashboard/discover` (KO) | next sync | last picks | the shelf is left out |

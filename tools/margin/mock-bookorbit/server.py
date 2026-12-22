@@ -21,6 +21,7 @@ Test controls (not part of BookOrbit):
                                  page stats, states, sweeps, last request headers)
 """
 import argparse
+import datetime
 import hashlib
 import io
 import json
@@ -149,6 +150,7 @@ class State:
         self.ko = {"progress": {}, "annotations": {}, "inject": {}, "stats": [], "states": [], "sweeps": [],
                    "bulk": [], "last_headers": {}}
         self.requests = {}
+        self.settings = {}
         self.next_request = 1
         if DEMO:
             self.seed_demo()
@@ -239,6 +241,46 @@ class State:
         self.requests[self.next_request] = item
         self.next_request += 1
         return item
+
+    def goals(self):
+        """Goals data; --demo adds a year of made-up reading that ends in a six-day streak."""
+        today = datetime.date.today()
+        start = today - datetime.timedelta(days=370)
+        minutes = [0] * 371
+        if DEMO:
+            rng = random.Random(7)
+            for i in range(371):
+                month = (start + datetime.timedelta(days=i)).month
+                if rng.random() < 0.35 + 0.05 * (month % 6):
+                    minutes[i] = rng.randint(8, 30 + 6 * (month % 5))
+            minutes[-7:] = [0, 35, 18, 41, 26, 33, 22]
+        seconds = [0] * 371
+        for event in self.ko["stats"]:
+            index = (datetime.date.fromtimestamp(event["startTime"]) - start).days
+            if 0 <= index < 371:
+                seconds[index] += event["durationSeconds"]
+        minutes = [m + round(s / 60) for m, s in zip(minutes, seconds)]
+        streak = longest = run = 0
+        for count in minutes:
+            run = run + 1 if count else 0
+            longest = max(longest, run)
+        for count in reversed(minutes[:-1] if not minutes[-1] else minutes):
+            if not count:
+                break
+            streak += 1
+        finished = self.ordered([b for b in self.books.values() if b["status"] == "read"], "recently_updated", None)
+        next_badge = {"key": "genres_5", "groupKey": "genres", "name": "Genre Curious", "description": "Read books in 5 genres",
+                      "rarity": "common", "iconName": "compass", "threshold": 5, "currentProgress": 4, "awardedAt": None}
+        latest = {"key": "abandoned_1", "groupKey": None, "name": "It's Not You, It's Me", "description": "Abandon a book",
+                  "rarity": "common", "iconName": "heart-crack", "threshold": None, "currentProgress": None,
+                  "awardedAt": iso(self.now - 7 * 86400)}
+        return {
+            "readingGoal": {"goalBooks": self.settings.get("dashboardConfig", {}).get("readingGoal"),
+                            "completedBooks": len(finished), "year": today.year},
+            "readingStreak": {"currentStreak": streak, "longestStreak": longest, "lastSevenDays": [m > 0 for m in minutes[-7:]]},
+            "readingYear": {"startDate": start.isoformat(), "minutes": minutes},
+            "finishedThisYear": [dict(self.book_json(b), finishedOn=today.isoformat()) for b in finished],
+            "achievements": {"earned": 12 if DEMO else 0, "total": 87, "next": next_badge, "latest": latest if DEMO else None}}
 
     # ---- catalogue ----
     def genres(self):
@@ -446,9 +488,8 @@ class State:
             "sections": self.root(),
             "continueReading": [self.book_json(b) for b in self.ordered(reading, "recently_read", None)[:5]],
             "discover": [] if query.get("section") else self.dashboard_section("random")["books"],
-            "readingGoal": {"goalBooks": None, "completedBooks": 0, "year": time.gmtime().tm_year},
-            "readingStreak": {"currentStreak": 0, "longestStreak": 0, "lastSevenDays": [False] * 7},
-            "highlightOfTheDay": None}
+            "highlightOfTheDay": None, "yearAgo": None}
+        out.update(self.goals())
         if query.get("section"):
             out["section"] = self.dashboard_section(query["section"])
         return out
@@ -574,7 +615,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.koreader(path[9:], query, body)
             return self.general(path, query, body)
 
-    do_GET = do_POST = do_PUT = do_DELETE = dispatch
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = dispatch
 
     # ---- test controls ----------------------------------------------------
     def control(self, path, query):
@@ -608,7 +649,13 @@ class Handler(BaseHTTPRequestHandler):
     def general(self, path, query, body):
         if path == "/auth/me":
             return self.send(200, {"id": 1, "username": "ann", "name": "Ann Reader", "isSuperuser": False,
-                                   "permissions": ["book_request_access"], "authenticationMethod": "api_key"})
+                                   "permissions": ["book_request_access"], "authenticationMethod": "api_key", "settings": STATE.settings})
+        if path == "/users/me/settings" and self.command == "PATCH":
+            STATE.settings.update(body["settings"])  # shallow, like the real server
+            return self.send(200, {"id": 1, "username": "ann", "name": "Ann Reader", "settings": STATE.settings})
+        if path == "/uploads/capabilities":
+            return self.send(200, {"maxFileSizeBytes": 4294967296, "chunkSizeBytes": 16777216, "supportedFormats": ["epub", "pdf"],
+                                   "canUploadToLibrary": False, "canUseBookDock": False, "libraries": []})
         if path == "/genres":
             only(query, {"q", "page", "size", "sort", "order", "libraryId"})
             choice(query, "sort", ("name", "bookCount", "readProgress", "libraryCount", "lastAddedAt"))

@@ -54,6 +54,19 @@ describe("Margin BookOrbit service against the demo library", function()
         end
     end)
 
+    it("has genres, a streak and goals that can be changed", function()
+        local genre = assert(svc.catalog:genres())[1]
+        assert.are.equal(genre.bookCount, #assert(svc.catalog:genreBooks(genre.id)))
+        svc.ctx.clock.t = os.time()
+        assert(svc.goals:refresh())
+        local goals = svc.goals:summary()
+        assert.are.equal(6, goals.streak)
+        assert.is_true(goals.year_minutes > goals.week_minutes and goals.finished > 0)
+        assert(svc.goals:setYearlyGoal(24))
+        assert(svc.goals:refresh())
+        assert.are.equal(24, svc.goals:summary().goal)
+    end)
+
     it("serves covers, and none for books without one", function()
         local walden = assert(svc.catalog:books({ q = "walden" })).items[1]
         assert.is_false(walden.hasCover)

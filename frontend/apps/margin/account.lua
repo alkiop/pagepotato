@@ -125,7 +125,7 @@ function Account.remember(service, name)
     local server_changed = account.server and account.server ~= creds.server_url
     local changed = server_changed or (account.user and account.user ~= creds.ko_user) or false
     if changed then
-        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting" } do
+        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting", "goals" } do
             store:replace(ns, {})
         end
         if server_changed then store:replace("library", {}) end
