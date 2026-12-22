@@ -1,4 +1,4 @@
---[[-- The BookOrbit sign-in form: a screen for Settings, and a setup step. ]]
+--[[-- The BookOrbit sign-in form, part of Settings, Account and of the setup. ]]
 
 local DataStorage = require("datastorage")
 local Device = require("device")
@@ -20,13 +20,17 @@ local FIELDS = {
 local Form = {}
 Form.__index = Form
 
---- on_done(user) runs after a successful sign-in; user = { name, changed }.
-function Form.new(screen, on_done)
+local function stored()
     local creds = app.service.config:credentials()
-    return setmetatable({ screen = screen, on_done = on_done, fields = {
+    return {
         server = creds.server_url and creds.server_url:gsub("/api/v1$", "") or nil,
         api_key = creds.api_key, ko_username = creds.ko_user, ko_userkey = creds.ko_key,
-    } }, Form)
+    }
+end
+
+--- on_done(user) runs after a successful sign-in; user = { name, changed }.
+function Form.new(screen, on_done)
+    return setmetatable({ screen = screen, on_done = on_done, fields = stored() }, Form)
 end
 
 function Form:value(name)
@@ -48,7 +52,9 @@ function Form:edit(index)
         end
     end
     local function keep(text)
-        self.fields[name] = text ~= "" and text or nil
+        text = text ~= "" and text or nil
+        if text ~= self.fields[name] then self.edited = true end
+        self.fields[name] = text
         if self.error and self.error.field == name then self.error = nil end
         self.screen:update()
     end
@@ -64,6 +70,7 @@ end
 --- Returns true when signed in; otherwise the form says what is wrong.
 function Form:submit()
     local user, err = app:busy("Checking your sign-in", function() return Account.signIn(app.service, self.fields) end)
+    if user then self.edited, self.fields = nil, stored() end
     self.error = not user and (err.message and err or { message = app.explain(err) }) or nil
     self.screen:update()
     if not user then return end
@@ -110,25 +117,4 @@ function Form:build(width)
     return content
 end
 
-local SignIn = kit.Screen:extend{ title = "Change sign-in" }
-SignIn.Form = Form
-
-function SignIn:setup()
-    self.form = Form.new(self, function(user)
-        app:back()
-        kit.ask("Signed in as " .. user.name .. ".", { { "OK" } })
-        if user.changed then app:sync("manual") end
-    end)
-end
-
-function SignIn:build(width)
-    return kit.col{
-        self.form:build(width), kit.v("l"),
-        kit.row{
-            kit.button("Sign in", function() self.form:submit() end), kit.h("l"),
-            kit.target(kit.text("Read from file", "body"), function() self.form:readFile() end),
-        },
-    }
-end
-
-return SignIn
+return Form

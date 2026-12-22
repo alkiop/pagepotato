@@ -1,14 +1,17 @@
---[[-- The Settings tab and its one-page screens. Longer ones have their own settings_*.lua. ]]
+--[[-- Settings, opened from the menu icon, and its one-page screens. Longer ones have their own files. ]]
 
 local Device = require("device")
 local NetworkMgr = require("ui/network/manager")
+local Checklist = require("apps/margin/screens/checklist")
+local Defaults = require("apps/margin/reader/defaults")
 local app = require("apps/margin/app")
+local hooks = require("apps/margin/hooks")
 local kit = require("apps/margin/kit")
 local system = require("apps/margin/system")
 local theme = require("apps/margin/theme")
 local util = require("util")
 
-local Settings = kit.Screen:extend{ tab = "settings" }
+local Settings = kit.Screen:extend{ title = "Settings", live = true }
 
 local function push(name) app:push(require("apps/margin/screens/" .. name):new{}) end
 
@@ -85,6 +88,13 @@ end
 
 local Account = kit.Screen:extend{ title = "Account" }
 
+function Account:setup()
+    self.form = require("apps/margin/screens/signin").new(self, function(user)
+        kit.ask("Signed in as " .. user.name .. ".", { { "OK" } })
+        if user.changed then app:sync("manual") end
+    end)
+end
+
 function Account:signOut()
     local queued = app.service.outbox:count()
     local message = "Sign out of BookOrbit? Downloaded books stay on this device."
@@ -100,13 +110,66 @@ end
 
 function Account:build(width)
     local account = app.service.store:ns("account")
-    local creds = app.service.config:credentials()
-    return kit.col{
-        kit.item(width, "Signed in as", account.name or creds.ko_user),
-        kit.item(width, "Server", ((creds.server_url or ""):gsub("^https://", ""):gsub("/api/v1$", ""))),
-        kit.item(width, "Sync username", creds.ko_user),
-        kit.item(width, "Change sign-in", nil, function() push("signin") end),
+    local content = kit.col{
+        kit.item(width, "Signed in as", account.name or self.form.fields.ko_username),
+        self.form:build(width),
         kit.item(width, "Sign out", nil, function() self:signOut() end),
+    }
+    if self.form.edited then
+        table.insert(content, kit.v("l"))
+        table.insert(content, kit.button("Check and save", function() self.form:submit() end))
+    end
+    return content
+end
+
+---------------------------------------------------------------------------
+-- Reading
+---------------------------------------------------------------------------
+
+local Reading = kit.Screen:extend{ title = "Reading" }
+
+function Reading:build(width)
+    local function set(key, value)
+        Defaults.set(key, value)
+        self:update()
+    end
+    local function stepper(label, key)
+        local levels, at = Defaults.LEVELS[key], Defaults.level(key)
+        local function side(text, to)
+            return kit.target(kit.text(text, "body", { color = levels[to] and theme.black or theme.border }),
+                function() if levels[to] then set(key, levels[to]) end end)
+        end
+        return kit.item(width, label, kit.row{
+            side("\u{2212}", at - 1), kit.text(at .. " of " .. #levels, "body", { color = theme.secondary }), side("+", at + 1),
+        })
+    end
+    local every = Defaults.get("refresh_every")
+    local align, bold = Defaults.get("align"), Defaults.get("bold")
+    return kit.col{
+        kit.item(width, "Font", Defaults.get("font"), function()
+            kit.sheet(function(sheet_width, sheet)
+                local rows = kit.col{}
+                for _, font in ipairs(Defaults.fonts()) do
+                    table.insert(rows, kit.choice(sheet_width, font.name, font.name == Defaults.get("font"), function()
+                        sheet:onClose()
+                        set("font", font.name)
+                    end))
+                end
+                return rows
+            end)
+        end),
+        stepper("Size", "size"),
+        stepper("Line spacing", "line_spacing"),
+        stepper("Margins", "margins"),
+        kit.item(width, "Alignment", align == "left" and "Left" or "Justified", function()
+            set("align", align == "left" and "justify" or "left")
+        end),
+        kit.item(width, "Bold text", bold and "On" or "Off", function() set("bold", not bold) end),
+        kit.item(width, "Clear the screen", every == 1 and "Every page" or "Every " .. every .. " pages", function()
+            local levels = Defaults.LEVELS.refresh_every
+            set("refresh_every", levels[Defaults.level("refresh_every") % #levels + 1])
+        end),
+        kit.note(width, "For all books. A full redraw removes faint traces of earlier pages, with a short flash."),
     }
 end
 
@@ -119,14 +182,25 @@ local About = kit.Screen:extend{ title = "About" }
 local CREDITS = {
     "Potato is free software under the GNU Affero General Public License, version 3 (AGPL-3.0). It comes without any warranty. You may share and change it under the same licence.",
     "It is built on KOReader, © the KOReader authors, AGPL-3.0. The BookOrbit sync is derived from the BookOrbit plugin for KOReader, © the BookOrbit contributors, AGPL-3.0.",
-    "Set in Literata, © The Literata Project Authors, and Source Sans 3, © Adobe. Both are under the SIL Open Font License 1.1.",
+    "Set in Bitter, © The Bitter Project Authors, and Literata, © The Literata Project Authors. Both are under the SIL Open Font License 1.1.",
 }
 
 function About:build(width)
+    -- Hidden: holding the version sets the PIN for hooks.lua's escape hatch.
+    local version = kit.tap(kit.item(width, "Version", app.updater.label(system.version())), nil, function()
+        kit.prompt({ label = "Developer PIN", secret = true, action = "Turn on",
+            note = "For debugging. In a book, hold the title in the top bar and enter this PIN." }, function(pin)
+                hooks.enableEscape(pin)
+                self:update()
+            end)
+    end)
     local content = kit.col{
-        kit.item(width, "Version", system.version()),
+        version,
+        hooks.escapeEnabled() and kit.item(width, "Developer menu", "On", function()
+            hooks.disableEscape()
+            self:update()
+        end) or kit.v(0),
         kit.item(width, "Source code", "github.com/alkiop/pagepotato"),
-        kit.item(width, "Device setup", nil, function() push("checklist") end),
         kit.v("l"),
     }
     for _, text in ipairs(CREDITS) do
@@ -160,13 +234,14 @@ function Settings:build(width)
     local function page(Screen) return function() app:push(Screen:new{}) end end
     local function file(name) return function() push(name) end end
     return kit.col{
-        kit.spread(width, kit.text("Settings", "title"), kit.h(0), theme.u(72)),
         kit.item(width, "Wi-Fi", wifiValue(), file("settings_wifi")),
         kit.item(width, "Light", lightValue(), page(Light)),
         kit.item(width, "Sleep and power", timeout and timeout .. " min", page(Sleep)),
+        kit.item(width, "Reading", Defaults.get("font"), page(Reading)),
         kit.item(width, "Sync", kit.ago(app.service.store:ns("sync").last_sync_at), file("settings_sync")),
         kit.item(width, "Storage", free and util.getFriendlySize(free) .. " free", file("settings_storage")),
         kit.item(width, "Updates", app.updater:available() and "Available" or nil, file("settings_updates")),
+        kit.item(width, "Device setup", Checklist.left() > 0 and Checklist.left() .. " to do" or nil, page(Checklist)),
         kit.item(width, "Account", account.name, page(Account)),
         kit.item(width, "About", nil, page(About)),
     }

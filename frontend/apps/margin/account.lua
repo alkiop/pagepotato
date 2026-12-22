@@ -106,7 +106,7 @@ function Account.signIn(service, fields)
     local check = service.auth:validateAll()
     if check.key_error then return undo(explain(check.key_error, "api_key", "BookOrbit didn't accept this API key.")) end
     if check.koreader_error then
-        return undo(explain(check.koreader_error, "ko_username", "BookOrbit didn't accept this username and password."))
+        return undo(explain(check.koreader_error, "ko_password", "BookOrbit didn't accept this username and password."))
     end
     if check.server_error then return undo(explain(check.server_error, "server")) end
     -- A secret store that refuses to write would only show after a restart.

@@ -21,6 +21,12 @@ describe("Margin updater", function()
         end
     end)
 
+    it("words versions for the reader", function()
+        assert.are.equal("2026.07.2, release 1", Updater.label("v2026.07.2-margin.1"))
+        assert.are.equal("v2026.07.2", Updater.label("v2026.07.2"))
+        assert.are.equal("Unknown", Updater.label(nil))
+    end)
+
     it("picks the arm64 APK", function()
         local assets = { { name = "potato-arm.apk" }, { name = "potato-arm64.apk.sha256" }, { name = "Potato-ARM64-v8a.apk" } }
         assert.are.equal(assets[3], Updater.pickAsset({ assets = assets }))

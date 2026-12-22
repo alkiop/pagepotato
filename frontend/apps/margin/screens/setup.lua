@@ -5,7 +5,7 @@ local app = require("apps/margin/app")
 local kit = require("apps/margin/kit")
 local theme = require("apps/margin/theme")
 local Checklist = require("apps/margin/screens/checklist")
-local Form = require("apps/margin/screens/signin").Form
+local Form = require("apps/margin/screens/signin")
 local Panel = require("apps/margin/screens/settings_wifi").Panel
 
 local Setup = kit.Screen:extend{ step = 1 }
@@ -46,8 +46,12 @@ local function para(width, text) return kit.para(text, "body", width) end
 
 Setup.steps = {
     { title = "Choose your Wi-Fi", build = function(self, width, height)
-        return self.wifi:build(width, height), self.wifi:connected()
-            and { "Next", function() self:go(2) end } or nil, { "Skip", function() self:go(2) end }
+        local go = function() self:go(2) end
+        local content = self.wifi:build(width, height)
+        if not self.wifi:connected() then return content, nil, { "Skip", go } end
+        -- Until the list can show, allowing it is the one thing to press.
+        if not self.wifi.ready then return content, nil, { "Next", go } end
+        return content, { "Next", go }
     end },
     { title = "Sign in to BookOrbit", build = function(self, width)
         if self.name then
@@ -61,16 +65,16 @@ Setup.steps = {
             end }
         end
         return kit.col{
-            para(width, "BookOrbit has two logins, and Potato needs both: an API key for requests, and the sync login for your books and reading position."),
+            para(width, "Potato needs both BookOrbit logins: an API key for requests, and the sync login for books and reading positions."),
             kit.v("l"), self.form:build(width), kit.v("m"),
-            kit.para("You only do this once. To avoid typing, put it all in a file on this device.", "small", width,
+            kit.para("You only do this once. To avoid typing, copy a file to this device and choose Read from file.", "small", width,
                 { color = theme.secondary }),
         }, { "Sign in", function() self.form:submit() end },
         { "Read from file", function() self.form:readFile() end }
     end },
     { title = "Set up this device", build = function(self, width)
         local content = kit.col{
-            para(width, "Android asks for these once. You can also do them later in Settings, About."), kit.v("l"),
+            para(width, "Android asks for these once. You can also do them later in Settings, Device setup."), kit.v("l"),
             Checklist.rows(width, function() self:update() end),
         }
         local go = function() self:go(4) end
@@ -132,9 +136,9 @@ function Setup:build(width, height)
     local room = height - head:getSize().h - theme.touch - 2 * theme.gap.l
     local content, primary, secondary = step.build(self, width, room)
     local left = self.step > 1 and self.step < 4
-        and kit.target(kit.text("Back", "body"), function() self:onBack() end) or kit.h(0)
+        and kit.target(kit.text("Back", "body"), function() self:onBack() end, nil, "left") or kit.h(0)
     local right = kit.row{}
-    if secondary then table.insert(right, kit.target(kit.text(secondary[1], "body"), secondary[2])) end
+    if secondary then table.insert(right, kit.target(kit.text(secondary[1], "body"), secondary[2], nil, not primary and "right" or nil)) end
     if primary then
         table.insert(right, kit.h("l"))
         table.insert(right, kit.button(primary[1], primary[2]))

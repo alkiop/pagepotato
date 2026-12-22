@@ -32,6 +32,12 @@ local function parse(version)
     return parts, tonumber(n)
 end
 
+--- A version as the reader sees it: "2026.07.2, release 1".
+function Updater.label(version)
+    local upstream, n = tostring(version or ""):match("^v?([%d%.]+)%-margin%.(%d+)$")
+    return upstream and upstream .. ", release " .. n or tostring(version or "Unknown")
+end
+
 --- true when version a is newer than b. A version that can't be read is never newer.
 function Updater.isNewer(a, b)
     local a_parts, a_n = parse(a)

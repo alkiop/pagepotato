@@ -42,9 +42,8 @@ function Sync:build(width, height)
     table.insert(content, kit.text(#queue > 0 and "Waiting to sync" or "Everything on this device is synced.",
         #queue > 0 and "strong" or "body"))
     table.insert(content, kit.v("s"))
-    table.insert(content, kit.list(self, width, height - content:getSize().h, queue,
-        function(row) return kit.item(width, row[1], row[2]) end))
-    return content
+    return kit.col{ content, kit.list(self, width, height - content:getSize().h, queue,
+        function(row) return kit.item(width, row[1], row[2]) end) }
 end
 
 return Sync

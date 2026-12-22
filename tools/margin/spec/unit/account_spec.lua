@@ -66,7 +66,7 @@ describe("Margin account", function()
         assert.are.equal("api_key", wrong())
         key_answer = { status = 200, body = { name = "Ann", permissions = { "book_request_access" } } }
         ko_answer = { status = 401, body = {} }
-        assert.are.equal("ko_username", wrong({ ko_password = "wrong" }))
+        assert.are.equal("ko_password", wrong({ ko_password = "wrong" }))
     end)
 
     it("never sends credentials to an address that is not BookOrbit", function()

@@ -28,6 +28,8 @@ function App:start()
             return Policy.allowDownload(info, self:isMetered(), self.service.store:ns("settings").large_on_metered)
         end },
     })
+    self.service.ctx.local_books = require("apps/margin/reader/sync").provider(self.service)
+    require("apps/margin/reader/defaults").setup()
     self.books = Books.new(self.service)
     self.updater = require("apps/margin/updater").new({
         transport = self.service.http.transport, json = self.service.ctx.json, fs = self.service.ctx.fs,
@@ -133,7 +135,7 @@ function App.explain(err)
         return "BookOrbit didn't accept your sign-in. Check it in Settings, Account."
     end
     if kind == "deferred" then return "Waiting for Wi-Fi." end
-    if kind == "unsupported" then return err.message end
+    if kind == "unsupported" then return "This BookOrbit is too old for Potato. Update it, then try again." end
     if kind == "not_found" then return "BookOrbit no longer has this." end
     if kind == "io" then return "Can't save to this device. Check the free space in Settings, Storage." end
     return "BookOrbit had a problem. Try again in a few minutes."
@@ -173,13 +175,17 @@ function App:download(book, force)
         })
         return
     end
-    kit.ask(self.explain(err), { { "OK" } })
+    -- "unsupported" is about the book here, not the server, and says which.
+    kit.ask(err.kind == "unsupported" and err.message or self.explain(err), { { "OK" } })
 end
 
 --- Called by the ReaderUI hook instead of showing the file manager.
 function App:onReaderClosed()
+    local book = self.reading
     self.reading = nil
-    self:go("home")
+    if self.service then self:go("home") else self:start() end
+    -- Home is up; what the book left behind is sent after it shows.
+    require("apps/margin/reader/reader").closed(book)
 end
 
 --- The visible screen passes on Android's Resume event.
@@ -225,6 +231,10 @@ function App:sync(trigger)
             local _
             _, err = self.books:refresh()
             self:deliverWaiting()
+            if not self.service.store:ns("account").name then
+                local user = self.service.auth:validateKey()
+                if user then require("apps/margin/account").remember(self.service, user.name) end
+            end
         end
         self.syncing, self.sync_error = false, err
         if err then logger.warn("Potato: sync failed:", err.kind, err.message) end

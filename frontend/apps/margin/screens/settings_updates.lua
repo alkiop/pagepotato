@@ -38,7 +38,7 @@ function Updates:build(width, height)
     local updater = app.updater
     local found = updater:available()
     local content = kit.col{
-        kit.item(width, "This version", updater.version),
+        kit.item(width, "This version", updater.label(updater.version)),
         kit.item(width, "Last checked", kit.ago(updater:state().checked_at)),
         kit.v("l"),
     }
@@ -51,7 +51,7 @@ function Updates:build(width, height)
         table.insert(content, kit.note(width, "Potato looks for updates once a day on Wi-Fi. It never installs one without asking."))
         return content
     end
-    table.insert(content, kit.text("Version " .. found.version .. " is available", "strong"))
+    table.insert(content, kit.text("Version " .. updater.label(found.version) .. " is available", "strong"))
     table.insert(content, kit.v("m"))
     table.insert(content, kit.row{
         kit.button("Install" .. (found.size and ", " .. util.getFriendlySize(found.size) or ""), function() self:install(found) end),
@@ -61,7 +61,7 @@ function Updates:build(width, height)
     if found.notes ~= "" then
         local line = kit.para("X", "prose", width):getSize().h
         local room = height - content:getSize().h - theme.gap.l
-        table.insert(content, kit.para(found.notes, "prose", width, { lines = math.max(3, math.floor(room / line)) }))
+        return kit.col{ content, kit.para(found.notes, "prose", width, { lines = math.max(3, math.floor(room / line)) }) }
     end
     return content
 end

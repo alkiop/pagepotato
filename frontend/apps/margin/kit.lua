@@ -297,7 +297,7 @@ function kit.cover(book, path, w, h)
         }
     elseif not art then
         local pad = math.floor(w * 0.09)
-        local style = w > theme.u(130) and "book_l" or "prose"
+        local style = w > theme.u(130) and "book_l" or w > theme.u(95) and "prose" or "caption"
         art = FrameContainer:new{
             bordersize = 0, padding = 0, background = theme.white,
             CenterContainer:new{
@@ -543,20 +543,13 @@ local Slider = InputContainer:extend{}
 
 function Slider:init()
     local bar_w = self.width - 2 * theme.touch
-    local height = theme.u(3)
-    local knob = theme.u(16)
-    local at = math.floor((bar_w - knob) * self.value / self.max)
     local function side(Container, label, step)
         return kit.tap(Container:new{ dimen = Geom:new{ w = theme.touch, h = theme.touch }, kit.text(label, "title") },
             function() self:set(self.value + step) end)
     end
     self.bar = CenterContainer:new{
         dimen = Geom:new{ w = bar_w, h = theme.touch },
-        kit.row{
-            kit.rule(at, theme.black, height),
-            kit.rule(knob, theme.black, knob),
-            kit.rule(bar_w - knob - at, theme.border, height),
-        },
+        kit.progress(bar_w, self.value / self.max, theme.blue, theme.u(14)),
     }
     self[1] = kit.row{ side(LeftContainer, "\u{2212}", -1), self.bar, side(require("ui/widget/container/rightcontainer"), "+", 1) }
     local size = self[1]:getSize()

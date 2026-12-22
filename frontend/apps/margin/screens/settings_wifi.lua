@@ -61,8 +61,11 @@ function Panel:look()
 end
 
 --- What the system said, and the way around it when it refuses for good.
-local function refused(err)
-    kit.ask(err, { { "Open device settings", function() system.openSettings("main") end }, { "OK" } })
+local function refused(err, retry)
+    kit.ask(err, {
+        { "Open device settings", function() system.openSettings("main") end },
+        retry and { "Try again", retry } or { "OK" },
+    })
 end
 
 function Panel:toggle()
@@ -78,7 +81,7 @@ end
 
 function Panel:connect(network, password)
     local ok, err = system.wifi.connect(network.ssid, password)
-    if not ok then return refused(err) end
+    if not ok then return refused(err, function() self:choose(network) end) end
     self.connecting = network.ssid
     self.screen:update()
     local tries = 0
@@ -176,9 +179,8 @@ function Panel:build(width, height)
     table.insert(content, kit.v("l"))
     table.insert(content, kit.text("Networks", "strong"))
     table.insert(content, kit.v("s"))
-    table.insert(content, kit.list(self.screen, width, height - content:getSize().h, self.networks,
-        function(network) return self:row(width, network) end))
-    return content
+    return kit.col{ content, kit.list(self.screen, width, height - content:getSize().h, self.networks,
+        function(network) return self:row(width, network) end) }
 end
 
 local Wifi = kit.Screen:extend{ title = "Wi-Fi" }
