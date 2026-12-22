@@ -9,6 +9,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local EventListener = require("ui/widget/eventlistener")
 local Format = require("apps/margin/reader/format")
+local ImageWidget = require("ui/widget/imagewidget")
 local Size = require("ui/size")
 local Sync = require("apps/margin/reader/sync")
 local UIManager = require("ui/uimanager")
@@ -121,7 +122,9 @@ function Reader.attach(ui)
         return onHold(this, arg, ges)
     end
 
-    ui.view:registerViewModule("potato_footer", { paintTo = function(_, bb, x, y) self:paintFooter(bb, x, y) end })
+    ui.view:registerViewModule("potato", { paintTo = function(_, bb, x, y)
+        if not self:paintCover(bb, x, y) then self:paintFooter(bb, x, y) end
+    end })
 end
 
 --- Every book follows the same type settings: copies KOReader kept with this one go.
@@ -225,6 +228,8 @@ end
 function Reader:onCloseDocument()
     self.ready = false
     self:record()
+    if self.cover then self.cover:free() end
+    self.cover = nil
 end
 
 function Reader:onRequestSuspend()
@@ -340,6 +345,30 @@ function Reader:cameFrom()
     if not last then return end
     local page = last.xpointer and self.ui.document:getPageFromXPointer(last.xpointer) or last[1] and last[1].page
     if page and page ~= self:currentPage() then return page end
+end
+
+---------------------------------------------------------------------------
+-- Cover
+---------------------------------------------------------------------------
+
+--- The cover when the first page is nothing but a picture, else false.
+function Reader:coverPage()
+    local document = self.ui.document
+    local text = document:getTextFromXPointers(document:getPageXPointer(1), document:getPageXPointer(2))
+    if text and text:find("%S") then return false end
+    local image = document:getCoverPageImage()
+    return image and ImageWidget:new{ image = image, width = Screen:getWidth(), height = Screen:getHeight(), scale_factor = 0 } or false
+end
+
+--- Books set their cover in the text column, off centre and never quite filling it. Ours fills the page.
+function Reader:paintCover(bb, x, y)
+    if not self.ui.rolling or not self.ready or self:currentPage() ~= 1 or self:pageCount() < 2 then return end
+    if self.cover == nil then self.cover = self:coverPage() end
+    if not self.cover then return end
+    bb:paintRect(x, y, Screen:getWidth(), Screen:getHeight(), theme.white)
+    self.cover:paintTo(bb, x, y)
+    if self.ui.view.dogear_visible then self.ui.view.dogear:paintTo(bb, x, y) end
+    return true
 end
 
 ---------------------------------------------------------------------------

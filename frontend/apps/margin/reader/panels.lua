@@ -59,13 +59,13 @@ function Scrubber:onSetFrom(_, ges)
 end
 
 local function chapterTicks(reader)
-    local ticks, pages, out = reader.ui.toc:getTocTicks()[1] or {}, reader:pageCount(), {}
+    local ticks, pages, out = reader.ui.toc:getTocTicksFlattened(), reader:pageCount(), {}
     if #ticks > 60 then return out end -- a comb, not a guide
     for i, page in ipairs(ticks) do out[i] = (page - 1) / pages end
     return out
 end
 
---- One row of icons with their words: Back at the left margin, the rest up to the right one.
+--- One row of icons with their words: Home at the left margin, the rest up to the right one.
 local function toolbar(reader, layer, width)
     local cell = theme.u(82)
     local function leaving(fn) return function() layer:onClose(); fn(reader) end end
@@ -81,17 +81,17 @@ local function toolbar(reader, layer, width)
         end, { width = cell }),
     }
     -- Cells are wider than their words; the outer words still end on the margins.
-    -- Holding Back is the hidden way to KOReader's own menus (hooks.lua).
-    local back = kit.action("back", "Back", function() layer:onClose(); reader:leave() end, { width = cell, on_hold = function()
+    -- Holding Home is the hidden way to KOReader's own menus (hooks.lua).
+    local home = kit.action("tab-home", "Home", function() layer:onClose(); reader:leave() end, { width = cell, on_hold = function()
         if not hooks.escapeEnabled() then return end
         layer:onClose()
         kit.prompt({ hint = "PIN", action = "OK", secret = true }, function(pin) hooks.escape(pin, reader.ui) end)
     end })
     local function slack(word) return math.floor((cell - kit.text(word, "small"):getSize().w) / 2) end
-    local left, right = theme.margin - slack("Back"), theme.margin - slack("Bookmark")
+    local left, right = theme.margin - slack("Home"), theme.margin - slack("Bookmark")
     return kit.col{
         kit.v(theme.top - theme.gap.s), -- the actions bring the rest
-        kit.row{ kit.h(left), back, kit.h(width - left - right - cell - tools:getSize().w), tools, kit.h(right) },
+        kit.row{ kit.h(left), home, kit.h(width - left - right - cell - tools:getSize().w), tools, kit.h(right) },
         kit.v("xs"),
     }
 end
@@ -99,14 +99,16 @@ end
 --- Where you are, and the way back after a jump.
 local function placeBar(reader, layer, width)
     local from = reader:cameFrom()
-    local place = kit.text("Page " .. reader:currentPage() .. " of " .. reader:pageCount()
-        .. " \u{00B7} " .. Format.percent(reader:percent()), "small")
+    local page, percent = "Page " .. reader:currentPage() .. " of " .. reader:pageCount(), Format.percent(reader:percent())
+    local chapter = reader:chapter() -- none on a cover, or in a book without contents
+    local time = kit.text(chapter and reader:timeLeft() or "", "small", { color = theme.secondary })
     local left = from and kit.target(kit.row{
         kit.icon("back", theme.u(14)), kit.h("xs"), kit.text("Back to page " .. from, "small", { color = theme.blue }),
     }, function() reader:goBack(); layer:update() end, nil, "left")
-        or kit.text(reader:timeLeft(), "small", { color = theme.secondary })
+        or kit.text(page, "small")
     return kit.col{
-        kit.text(reader:chapter() or reader.ui.doc_props.display_title, "strong", { width = width }),
+        kit.spread(width, kit.text(chapter or reader.ui.doc_props.display_title, "strong",
+            { width = width - time:getSize().w - theme.gap.l }), time),
         kit.v("s"),
         Scrubber:new{
             width = width, fraction = reader:percent(), ticks = chapterTicks(reader),
@@ -115,7 +117,7 @@ local function placeBar(reader, layer, width)
                 layer:update()
             end,
         },
-        kit.spread(width, left, place, theme.touch),
+        kit.spread(width, left, kit.text(from and page .. " \u{00B7} " .. percent or percent, "small"), theme.touch),
     }
 end
 
@@ -243,11 +245,11 @@ Page.onHomePressed = Page.onBack
 function Page:onResume() end -- the open book minds sleeping and waking
 function Page:onRequestSuspend() end
 
---- Opens a list at the page that holds item `at`.
+--- Opens a list at the page that holds item `at`. empty: a line and a note for kit.empty.
 local function listPage(title, items, row, at, empty)
     local page = Page:extend{ title = title }
     function page:build(width, height)
-        if #items == 0 then return kit.col{ kit.v("l"), kit.para(empty, "body", width, { color = theme.secondary }) } end
+        if #items == 0 then return kit.empty(width, height, empty[1], { note = empty[2] }) end
         if not self.page and at then
             local sample = row(self, items[1], width)
             self.page = math.ceil(at / math.max(1, math.floor((height - theme.touch - theme.gap.m) / sample:getSize().h)))
@@ -272,7 +274,7 @@ function panels.contents(reader)
             page:onBack()
             if chapter.xpointer then reader:go("GotoXPointer", chapter.xpointer) else reader:go("GotoPage", chapter.page) end
         end)
-    end, current)
+    end, current, { "No chapters listed.", "This book comes without contents. The line at the foot of the page still takes you anywhere." })
 end
 
 --- A row of fixed height: two lines from the book above a gray one.
@@ -299,7 +301,7 @@ function panels.notes(reader)
         end, function(_, dimen)
             panels.marked(reader, reader.ui.annotation:getItemIndex(item), { dimen }, function() page:update() end)
         end)
-    end, nil, "No notes yet. Hold a word on the page, then drag to the end of the passage.")
+    end, nil, { "No notes yet.", "Hold a word on the page, then drag to the end of the passage." })
 end
 
 ---------------------------------------------------------------------------
@@ -458,7 +460,7 @@ function panels.results(reader, text, hits, at)
             ui.link:addCurrentLocationToStack()
             panels.hit(reader, text, hits, hit.n)
         end)
-    end, at, "Nothing found. Try fewer letters or another spelling.")
+    end, at, { "Not in this book.", "Try fewer letters or another spelling." })
 end
 
 --- One result on its page, with the way to the others.
