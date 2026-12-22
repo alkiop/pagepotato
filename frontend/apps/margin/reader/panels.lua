@@ -365,6 +365,33 @@ function panels.selection(reader)
     })
 end
 
+--- What the installed dictionaries say about a word.
+function panels.lookup(reader, word)
+    local dictionary = reader.ui.dictionary
+    local function clear() reader.ui.highlight:clear() end
+    if #(dictionary.enabled_dict_names or {}) == 0 then return clear() end
+    word = dictionary:cleanSelection(word)
+    require("ui/trapper"):wrap(function()
+        dictionary.lookup_progress_msg = false
+        local results = dictionary:startSdcv(word, dictionary.enabled_dict_names, true)
+        local n = 1
+        kit.sheet(function(width, sheet)
+            local result = results[n]
+            if result.no_result then return kit.para("No entry for \u{201C}" .. word .. "\u{201D}.", "body", width) end
+            local source = kit.text(result.dict, "small", { color = theme.secondary, width = math.floor(width / 2) })
+            local col = kit.col{
+                kit.spread(width, kit.text(result.word, "book_l", { width = width - source:getSize().w - theme.gap.l }), source),
+                kit.v("m"),
+                kit.para(util.trim(util.htmlToPlainTextIfHtml(result.definition)), "prose", width, { lines = 12 }),
+            }
+            if #results > 1 then
+                table.insert(col, kit.pager(width, n, #results, function(step) n = n + step; sheet:update() end))
+            end
+            return col
+        end, clear)
+    end)
+end
+
 --- A highlight that exists. opts (from the list): go(), changed().
 function panels.highlight(reader, index, opts)
     opts = opts or {}

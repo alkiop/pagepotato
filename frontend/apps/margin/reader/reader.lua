@@ -9,6 +9,7 @@ local Device = require("device")
 local Event = require("ui/event")
 local EventListener = require("ui/widget/eventlistener")
 local Format = require("apps/margin/reader/format")
+local Size = require("ui/size")
 local Sync = require("apps/margin/reader/sync")
 local UIManager = require("ui/uimanager")
 local kit = require("apps/margin/kit")
@@ -88,6 +89,17 @@ function Reader.attach(ui)
         return true
     end
     ui.link.openFileFromLink = done
+    local footnote = ui.link.showAsFootnotePopup
+    ui.link.showAsFootnotePopup = function(...)
+        -- Its padding is a shared constant; ours is roomier.
+        local padding = Size.padding.large
+        Size.padding.large = theme.gap.l
+        local shown = footnote(...)
+        Size.padding.large = padding
+        return shown
+    end
+    ui.dictionary.onLookupWord = function(_, word) panels().lookup(self, word); return true end
+    ui.wikipedia.onLookupWikipedia = done
     ui.status.onEndOfBook = function() panels().ending(self); return true end
     if ui.rolling then
         ui.rolling.showSuggestReloadConfirmBox = done

@@ -101,6 +101,8 @@ function Defaults.setup()
     G:makeTrue("cre_font_family_ignore_font_names")
     -- Footnotes open in place; a held word gets the same sheet as a passage.
     G:makeTrue("footnote_link_in_popup")
+    G:makeTrue("footnote_popup_use_book_font")
+    G:makeFalse("followed_link_marker")
     G:makeTrue("highlight_action_on_single_word")
     -- Highlighter tints as quiet as the rest; each is still a clear gray without colour.
     local tints = {}
