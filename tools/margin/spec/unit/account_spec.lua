@@ -94,6 +94,12 @@ describe("Margin account", function()
         assert.are.equal(0, #fake.requests)
     end)
 
+    it("notices a number address with a part missing", function()
+        local _, err = Account.login(service, { server = "10.0.2:8123", username = "ann", password = "x" })
+        assert.truthy(err.message:find("missing a part", 1, true))
+        assert.are.equal(0, #fake.requests)
+    end)
+
     it("says so when the device is offline", function()
         service.ctx.network = { isOnline = function() return false end }
         fake:setOffline(true)

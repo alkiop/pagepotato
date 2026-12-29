@@ -760,7 +760,14 @@ function kit.prompt(opts, on_done)
             local toggle = opts.secret and kit.target(kit.text(masked and "Show" or "Hide", "body"), function()
                 masked = not masked
                 sheet:update()
-            end) or kit.h(0)
+            end) or kit.row{}
+            if opts.keys then
+                table.insert(toggle, kit.target(kit.text("Clear", "body"), function() input:setText("") end))
+                table.insert(toggle, kit.h("m"))
+            end
+            for _, key in ipairs(opts.keys or {}) do -- the keyboard hides these behind holds and layers
+                table.insert(toggle, kit.target(kit.text(key, "book_l"), function() input:addChars(key) end))
+            end
             return kit.col{
                 kit.spread(width, kit.text(opts.label, "strong", { width = input_w }), toggle, theme.touch),
                 kit.v("s"), field,

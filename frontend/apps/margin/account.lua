@@ -157,6 +157,9 @@ local function reach(service, typed)
         if parsed and parsed.scheme == "http" and not isLocal(parsed.host) then
             return fail("server", "An address with http:// would send your sign-in unprotected over the internet. Use one with https://.")
         end
+        if parsed and parsed.host:match("^[%d.]+$") and not parsed.host:match("^%d+%.%d+%.%d+%.%d+$") then
+            return fail("server", "This address is missing a part. With numbers it has four, like 192.168.1.5:3000.")
+        end
         if service:setServer(address) then
             local reached
             reached, health_err = service.auth:health()

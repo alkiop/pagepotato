@@ -15,7 +15,8 @@ local system = require("apps/margin/system")
 local theme = require("apps/margin/theme")
 local util = require("util")
 
-local SERVER = { "server", "BookOrbit address", hint = "books.example.com", note = "The address you open BookOrbit with." }
+local SERVER = { "server", "BookOrbit address", hint = "books.example.com", note = "The address you open BookOrbit with.",
+    keys = { "-", "/", ":" } }
 
 local function withKey(service, fields, sync_password)
     fields.sync_password = sync_password
@@ -30,7 +31,7 @@ local WAYS = {
     key = {
         title = "Use an API key",
         lead = "In BookOrbit on the web, open your account settings and make a key with Read and write access, KOReader sync and book requests.",
-        submit = withKey, SERVER, { "api_key", "API key", hint = "bok_", lines = 2 },
+        submit = withKey, SERVER, { "api_key", "API key", hint = "bok_", lines = 2, keys = { "_", "-" } },
     },
 }
 
@@ -153,7 +154,7 @@ function SignIn:edit(index)
         self:update()
     end
     kit.prompt({
-        label = field[2], hint = field.hint, note = field.note, secret = field.secret, lines = field.lines,
+        label = field[2], hint = field.hint, note = field.note, secret = field.secret, lines = field.lines, keys = field.keys,
         text = self.fields[name], action = self:empty(index) and "Next" or "Sign in", on_leave = keep,
     }, function(text)
         keep(text)
