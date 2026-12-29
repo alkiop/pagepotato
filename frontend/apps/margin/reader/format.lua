@@ -44,4 +44,20 @@ function Format.nextInSeries(book, series)
     return best
 end
 
+-- Characters no space follows, and those none goes before. Chinese and Japanese have no spaces at all.
+local OPENING, CLOSING = {}, {}
+for char in (" ([\"'-\u{201C}\u{2018}\u{2014}"):gmatch("[%z\1-\127\194-\244][\128-\191]*") do OPENING[char] = true end
+for char in (" ,.;:!?)]\"'-\u{201D}\u{2019}\u{2014}\u{2026}"):gmatch("[%z\1-\127\194-\244][\128-\191]*") do CLOSING[char] = true end
+local function spaced(char, set) return char and not set[char] and (char:byte() < 0xE3 or char:byte() > 0xED) end
+
+--- The words before and after a search hit, set apart from it as on the page. The engines keep the
+-- space between them, except where a paragraph starts and in PDFs.
+function Format.around(before, after)
+    before = (before or ""):gsub("%s+", " "):gsub("^ ", "")
+    after = (after or ""):gsub("%s+", " "):gsub(" $", "")
+    if spaced(before:match("[%z\1-\127\194-\244][\128-\191]*$"), OPENING) then before = before .. " " end
+    if spaced(after:match("^[%z\1-\127\194-\244][\128-\191]*"), CLOSING) then after = " " .. after end
+    return before, after
+end
+
 return Format

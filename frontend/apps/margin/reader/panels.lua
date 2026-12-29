@@ -441,9 +441,8 @@ end
 local function hitText(hit)
     local B, E = TextBoxWidget.PTF_BOLD_START, TextBoxWidget.PTF_BOLD_END
     local function clean(part) return ((part or ""):gsub("%s+", " ")) end
-    local after = util.trim(clean(hit.next_text))
-    if not after:find("^[,.;:!?)'\"\u{2019}]") then after = " " .. after end
-    return TextBoxWidget.PTF_HEADER .. util.trim(clean(hit.prev_text) .. " ") .. " "
+    local before, after = Format.around(hit.prev_text, hit.next_text)
+    return TextBoxWidget.PTF_HEADER .. before
         .. B .. clean(hit.matched_word_prefix) .. clean(hit.matched_text) .. clean(hit.matched_word_suffix) .. E
         .. after
 end

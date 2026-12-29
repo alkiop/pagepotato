@@ -31,6 +31,16 @@ describe("reader format", function()
         assert.is_nil(Format.nextInSeries(three, { one, two, three }))
         assert.is_nil(Format.nextInSeries({}, { one }))
     end)
+
+    it("spaces a search hit as the page does", function()
+        assert.are.same({ "thought ", ' "without' }, { Format.around("\n thought ", ' "without ') })
+        assert.are.same({ "childhood. ", " today" }, { Format.around("childhood.", "today") }) -- a new paragraph, a PDF
+        assert.are.same({ '"', ", said" }, { Format.around('"', ", said") })
+        assert.are.same({ "\u{201C}", "\u{2019}s" }, { Format.around("\u{201C}", "\u{2019}s") })
+        assert.are.same({ "\u{0440} ", " \u{0440}" }, { Format.around("\u{0440}", "\u{0440}") })
+        assert.are.same({ "\u{543E}", "\u{732B}" }, { Format.around("\u{543E}", "\u{732B}") })
+        assert.are.same({ "", "" }, { Format.around(nil, nil) })
+    end)
 end)
 
 describe("reading defaults", function()
