@@ -10,9 +10,11 @@ local Geom = require("ui/geometry")
 local NetworkMgr = require("ui/network/manager")
 local Account = require("apps/margin/account")
 local app = require("apps/margin/app")
+local ffiutil = require("ffi/util")
 local kit = require("apps/margin/kit")
 local system = require("apps/margin/system")
 local theme = require("apps/margin/theme")
+local time = require("ui/time")
 local util = require("util")
 
 local SERVER = { "server", "BookOrbit address", hint = "books.example.com", note = "The address you open BookOrbit with.",
@@ -170,7 +172,13 @@ end
 function SignIn:submit(sync_password)
     self.error = nil
     self:update()
-    local user, err = app:busy("Signing in", function() return WAYS[self.way].submit(app.service, self.fields, sync_password) end)
+    local user, err = app:busy("Signing in", function()
+        local asked = time.now()
+        local user, err = WAYS[self.way].submit(app.service, self.fields, sync_password)
+        -- An instant "no" would leave the page looking untouched on a second try.
+        if not user then ffiutil.usleep(math.max(0, 700000 - time.to_us(time.now() - asked))) end
+        return user, err
+    end)
     if user then return finish(user) end
     err.message = err.message or app.explain(err)
     if help(err, function(sync) self:submit(sync) end, sync_password) then return end
