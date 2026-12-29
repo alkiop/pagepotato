@@ -169,4 +169,25 @@ describe("Margin BookOrbit LuaSocket transport", function()
         assert.is_nil(response)
         assert.are.equal("timeout", err)
     end)
+
+    it("asks whether the server is there at first and after a silence, and only then", function()
+        local now, answer, asked = 100, nil, {}
+        local transport = require("apps/margin/bookorbit/transport_luasocket").new({
+            clock = function() return now end,
+            http = { request = function() return 1, 200, {} end },
+            reach = function(origin) table.insert(asked, origin) return answer, "timeout" end,
+        })
+        local function get() return transport:request({ url = "https://bookorbit.test:8443/api?x=1" }) end
+        local response, err = get()
+        assert.is_nil(response)
+        assert.are.equal("timeout", err)
+        answer = true
+        assert.are.equal(200, get().status)
+        now = 120
+        get()
+        assert.are.same({ "https://bookorbit.test:8443", "https://bookorbit.test:8443" }, asked)
+        now = 160
+        get()
+        assert.are.equal(3, #asked)
+    end)
 end)

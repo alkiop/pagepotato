@@ -32,6 +32,13 @@ local function localMinutes(since)
     return out
 end
 
+-- Once: signing out builds a new service around the same input.
+local collect
+local function collectTaps(Device)
+    collect = collect or require("apps/margin/taps").keep(Device.input.input, require("ffi").C.ETIME)
+    return collect
+end
+
 --- opts: download_dir (required), secrets (default placeholder), store_path,
 -- is_metered (function), policy (see delivery.lua).
 function Adapter.newService(opts)
@@ -45,6 +52,8 @@ function Adapter.newService(opts)
         transport = Transport.new({
             set_timeout = function(block, total) socketutil:set_timeout(block, total) end,
             reset_timeout = function() socketutil:reset_timeout() end,
+            reach = Transport.knock,
+            before = Device:isAndroid() and collectTaps(Device) or nil,
         }),
         json = json,
         md5 = sha2.md5,

@@ -220,3 +220,11 @@ Paste the output back to me.
 | Z4 | Check whether Boox offers "no sleep image / keep current screen" | Enables the fallback in §7 |
 
 Results go into this file under a "Device results" heading, and the Wi-Fi recommendation gets confirmed or changed before M4.
+
+## "App isn't responding"
+
+Android offers to close an app that leaves a touch unread for five seconds. Potato talks to BookOrbit on the thread that also reads touches, so a long sync or a server out of reach could cause it (seen in the emulator in 2 of 4 random-tap runs, 2026-12-29, margin.56; the traces don't prove this cause).
+
+- Between requests, `apps/margin/taps.lua` reads the waiting touches and keeps them for the event loop.
+- Before the first request, and after 30 seconds without an answer, `Transport.knock` tries to connect for at most 4 seconds.
+- Not covered: one request that the server takes over five seconds to answer, or a slow name lookup, while someone taps. The full answer is to do the requests in another process.

@@ -19,6 +19,8 @@ Transport.__index = Transport
 -- http: the socket.http module (default require("socket.http"))
 -- clock: function() -> seconds (default socket.gettime)
 -- set_timeout(block, total) / reset_timeout(): hooks around each request
+-- before(): runs ahead of each request
+-- reach(origin): Transport.knock, or nil to skip looking whether the server is there
 function Transport.new(opts)
     opts = opts or {}
     local socket = require("socket")
@@ -27,7 +29,24 @@ function Transport.new(opts)
         clock = opts.clock or socket.gettime,
         set_timeout = opts.set_timeout,
         reset_timeout = opts.reset_timeout,
+        before = opts.before,
+        reach = opts.reach,
+        reached = {},
     }, Transport)
+end
+
+local REACH_AGAIN = 30 -- seconds an answer counts as proof that the server is there
+
+--- Whether anything listens at `origin` ("https://host:port"): true, or nil and why not.
+-- Under Android's five seconds for an app that doesn't answer a touch.
+function Transport.knock(origin)
+    local socket = require("socket")
+    local parts = require("socket.url").parse(origin)
+    local conn = socket.tcp()
+    conn:settimeout(4)
+    local ok, why = conn:connect(parts.host, tonumber(parts.port) or (parts.scheme == "https" and 443 or 80))
+    conn:close()
+    return ok and true, why
 end
 
 local function lowerHeaders(headers)
@@ -39,6 +58,13 @@ local function lowerHeaders(headers)
 end
 
 function Transport:request(req)
+    if self.before then self.before() end
+    local origin = req.url:match("^%a+://[^/?#]+")
+    -- A server that is off or out of reach: find out fast, without waiting as long as for a slow answer.
+    if self.reach and origin and (self.reached[origin] or -math.huge) < self.clock() - REACH_AGAIN then
+        local ok, why = self.reach(origin)
+        if not ok then return nil, why end
+    end
     local timeout = req.timeout or {}
     local block = timeout.block or 10
     local total = timeout.total or 60
@@ -100,6 +126,7 @@ function Transport:request(req)
     if type(status) ~= "number" then
         return nil, tostring(status or "network error")
     end
+    if origin then self.reached[origin] = self.clock() end
     return {
         status = status,
         headers = lowerHeaders(response_headers),
