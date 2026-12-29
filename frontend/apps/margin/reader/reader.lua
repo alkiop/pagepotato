@@ -77,6 +77,8 @@ function Reader.attach(ui)
     footer.getHeight = function() return 0 end
     footer.applyFooterMode = function(this) this.mode, this.view.footer_visible = this.mode_list.off, false end
     footer:applyFooterMode()
+    local progress = footer.getBookProgress
+    footer.getBookProgress = function(this) return self:settledProgress() or progress(this) end
     footer.TapFooter, footer.onHoldFooter = done, done
 
     ui.view.flipping.paintTo = pass -- corner icons while the engine re-renders
@@ -212,7 +214,34 @@ end
 --- When the reader last moved; what decides which device is ahead.
 function Reader:touched(at) self.ui.doc_settings:saveSetting("margin_read_at", at or os.time()) end
 
+--- After a type change only the chapter on show is set anew until the book reloads.
+function Reader:onDocumentPartiallyRerendered(first)
+    if first then self.settled = { percent = self:percent(), xpointer = self.ui.rolling.xpointer } end
+end
+
+--- How far we are while page numbers mix old and new type, or nil when they can be trusted:
+-- where we were before the change, plus the pages turned since.
+function Reader:settledProgress()
+    if not self.settled then return end
+    local turned = self:currentPage() - self.ui.document:getPageFromXPointer(self.settled.xpointer)
+    return math.max(0, math.min(1, self.settled.percent + turned / self:pageCount()))
+end
+
+--- The engine leaves the contents with the old type's pages until the reload: chapters would be misnamed.
+function Reader:renumberContents()
+    local toc = self.ui.toc
+    toc:resetToc()
+    toc:fillToc()
+    for _, chapter in ipairs(toc.toc) do
+        chapter.page = chapter.xpointer and self.ui.document:getPageFromXPointer(chapter.xpointer) or chapter.page
+    end
+end
+
 function Reader:onPageUpdate(page)
+    if self.settled and self.renumbered ~= self.ui.rolling.nb_partial_rerenderings then
+        self.renumbered = self.ui.rolling.nb_partial_rerenderings
+        self:renumberContents()
+    end
     if self.ready and page and page ~= self.page then self:touched() end
     self.page = page or self.page
 end
@@ -414,6 +443,12 @@ local EVENTS = { font = "SetFont", size = "SetFontSize", line_spacing = "SetLine
 --- Shows a changed default on the page at once. Defaults.set calls it.
 function Reader:apply(key, value)
     local ui = self.ui
+    -- Hold on to the first line of the page, not to a spot further down that a jump led to.
+    -- Once per place: doing it again after each change would drift back page by page.
+    if ui.rolling.xpointer ~= Reader.held then
+        ui.rolling.xpointer = ui.document:getXPointer()
+        Reader.held = ui.rolling.xpointer
+    end
     if key == "align" then
         ui.styletweak.global_tweaks = G_reader_settings:readSetting("style_tweaks")
         ui.styletweak:updateCssText(true)
