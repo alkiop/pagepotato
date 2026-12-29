@@ -175,16 +175,16 @@ function SignIn:submit(sync_password)
     if help(err, function(sync) self:submit(sync) end, sync_password) then return end
     local reason = err.reason
     if reason == "password_login_off" or reason == "keys_not_allowed" or reason == "key_limit" then
-        return self:offer(err.message)
+        return self:offer(err.message, reason == "keys_not_allowed")
     end
     self.error = err
     self:update()
 end
 
 --- The two ways in for an account that has no password, or can't use it here.
-function SignIn:offer(message)
+function SignIn:offer(message, no_keys)
     kit.ask(message, {
-        { "Use an API key", function() self:use("key") end },
+        no_keys and { "Cancel" } or { "Use an API key", function() self:use("key") end },
         { "Use a sign-in file", function() app:push(self.File:new{}) end },
     })
 end

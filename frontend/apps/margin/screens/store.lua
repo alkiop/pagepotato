@@ -438,8 +438,10 @@ function Store:discover(width, height)
     local books = app.books:discover()
     if #books == 0 then
         if app.syncing then return kit.empty(width, height, "Getting your library") end
-        return kit.empty(width, height, "The shelves are bare.", {
-            note = "Books from your library show up here after a sync.",
+        local has_books = #app.books:list{} > 0
+        return kit.empty(width, height, has_books and "This shelf hasn't arrived yet." or "The shelves are bare.", {
+            note = has_books and "Your books are safe in Library. Sync to try again."
+                or "Books from your library show up here after a sync.",
             button = { "Sync now", function() app:sync("manual") end },
         })
     end
