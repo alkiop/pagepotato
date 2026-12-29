@@ -1,5 +1,5 @@
 --[[-- What lies over the page: a toolbar at the top edge, a sheet at the bottom one,
-or a small bar beside some text. A tap on the page puts it away.
+or a small bar beside some text. A tap on the page puts it away, and so does holding a word, which then gets selected.
 
     Layer.show(ui, { top = function(screen_width) .. end, bottom = function(width) .. end,
         beside = { boxes = { screen rectangles }, actions = { { icon, label, fn }, ... } },
@@ -25,6 +25,7 @@ local Layer = InputContainer:extend{}
 function Layer:init()
     self.dimen = Geom:new{ x = 0, y = 0, w = Screen:getWidth(), h = Screen:getHeight() }
     self.ges_events.TapOut = { GestureRange:new{ ges = "tap", range = self.dimen } }
+    self.ges_events.HoldOut = { GestureRange:new{ ges = "hold", range = self.dimen } }
     if Device:hasKeys() then
         self.key_events.Close = { { Input.group.Back } }
         self.key_events.PressMenu = { { "Menu" } }
@@ -111,11 +112,19 @@ end
 
 function Layer:onShow() self:refresh(); return true end
 
-function Layer:onTapOut(_, ges)
+function Layer:covers(pos)
     for _, dimen in pairs(self:covered()) do
-        if ges.pos:intersectWith(dimen) then return true end
+        if pos:intersectWith(dimen) then return true end
     end
-    return self:onClose()
+end
+
+function Layer:onTapOut(_, ges) return self:covers(ges.pos) or self:onClose() end
+
+--- Holding a word selects it, whatever is in the way.
+function Layer:onHoldOut(_, ges)
+    if self:covers(ges.pos) then return true end
+    self:onClose()
+    return self.ui:handleEvent(Event:new("Gesture", ges))
 end
 
 function Layer:onClose()
