@@ -38,12 +38,150 @@ local function turn(self, step)
 end
 
 ---------------------------------------------------------------------------
+-- Requests, wherever they are shown
+---------------------------------------------------------------------------
+
+local queue -- what waits for people who approve; nil for everybody else
+
+--- A screen that shows requests.
+local Requesting = kit.Screen:extend{ page = 1 }
+
+function Requesting:setup() self:load(0.2) end
+
+--- Gets the reader's requests, and for approvers what waits for them, in a moment.
+function Requesting:load(delay)
+    if not app.books:reachable() or not app.service.config:hasKey() then return end
+    if self.fetch then UIManager:unschedule(self.fetch) end
+    self.fetch = function()
+        self.fetch = nil
+        local requests = app.service.requests
+        local list, err = requests:list({ limit = Service.POLL_LIMIT })
+        if list then app.books:setRequests(list.items or {}) else app.books:noteFailure(err) end
+        self.problem = err and err.kind == "forbidden" and explain(err) or nil
+        local queue_err
+        if list and requests:rights().approve then queue, queue_err = requests:queue() end
+        if not requests:rights().approve then queue = nil end
+        self:update()
+        if queue_err and queue_err.code == "RIGHT_WITHDRAWN" then complain(queue_err) end
+    end
+    UIManager:scheduleIn(delay, self.fetch)
+end
+
+function Requesting:onCloseWidget()
+    kit.Screen.onCloseWidget(self)
+    if self.fetch then UIManager:unschedule(self.fetch) end
+end
+
+--- What was asked for, unsent requests first.
+local function mine()
+    local items = {}
+    for _, entry in ipairs((app.service.outbox:entries())) do
+        if entry.kind == "request" then
+            local body = entry.payload.body
+            table.insert(items, { title = body.title, authors = body.authors, queued = entry.key, error = entry.blocked and entry.error })
+        end
+    end
+    for _, item in ipairs(app.books:requests()) do table.insert(items, item) end
+    return items
+end
+
+--- Shows a request as BookOrbit answered; without one, asks for the lists again.
+function Requesting:handled(item)
+    if not item then return self:load(0) end
+    local left = {}
+    for _, other in ipairs(queue or {}) do
+        other = other.id == item.id and item or other
+        if app.service.requests:task(other) then table.insert(left, other) end
+    end
+    app.books:updateRequest(item)
+    queue = queue and left
+    self:update()
+    if item.status == "approved" then self:load(3) end -- BookOrbit may start fetching by itself
+end
+
+--- Runs a change on the server, then shows the request as it answered.
+function Requesting:change(item, message, fn)
+    local ok, err = app:busy(message, fn)
+    if not ok then return complain(err) end
+    local function without(list)
+        local items = {}
+        for _, other in ipairs(list) do
+            if other.id ~= item.id then table.insert(items, other) end
+        end
+        return items
+    end
+    app.books:setRequests(without(app.books:requests()))
+    queue = queue and without(queue)
+    self:update()
+end
+
+function Requesting:tapped(item)
+    local requests = app.service.requests
+    if item.queued then
+        return kit.ask(by(item) .. (item.error and " couldn't be sent. " .. explain(item.error) .. "\n\nPotato tries again when you tap Sync now."
+            or " has not been sent yet. Potato sends it at the next sync."), {
+            { "Remove", function()
+                app.service.outbox:remove(item.queued)
+                self:update()
+            end },
+            { "Close" },
+        })
+    end
+    if Service.onItsWay(item) and app.books:reachable() then
+        local now = app:busy("Checking how far it is", function() return requests:get(item.id) end)
+        if now then
+            item = now
+            app.books:updateRequest(item)
+            self:update()
+        end
+    end
+    local id = item.fulfilled_book_id
+    local book = id and app.books:get(id)
+    local missing = (requests:known()[tostring(item.id)] or {}).handled == "missing"
+    if book or id and not missing then
+        return app:open(book or { id = id, title = item.title, authors = item.authors })
+    end
+    local _, sentence = Service.describe(item, by(item))
+    local settled = item.status == "available" or item.status == "rejected" or item.status == "failed"
+    kit.ask(sentence, {
+        self.handling and { "Close" } or settled and { "Remove from list", function()
+            self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
+        end } or { "Cancel request", function()
+            self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
+        end },
+        requests:task(item) == "choose" and { "Choose a copy", function()
+            require("apps/margin/screens/copies").open(item, function(answer) self:handled(answer) end)
+        end } or not self.handling and { "Close" } or nil,
+    })
+end
+
+local TASKS = { approve = "Approve?", choose = "Choose a copy", review = "Right book?" }
+
+--- What a request waits for from this reader, among their own requests or those `handling` lists, or nil.
+local function taskOf(item, handling)
+    local task = not item.queued and app.service.requests:task(item)
+    if task and (handling or task ~= "approve") then return task end
+end
+
+--- The word a request has in a list, and what a tap on it does.
+local function requestWord(item, handling)
+    return item.queued and "Not sent yet" or TASKS[taskOf(item, handling)] or (Service.describe(item))
+end
+
+function Requesting:open(item)
+    local task = taskOf(item, self.handling)
+    local act = task == "approve" and Handle.approve or task == "review" and Handle.review
+    if act then return act(item, function(answer) self:handled(answer) end) end
+    self:tapped(item)
+end
+
+---------------------------------------------------------------------------
 -- Search results
 ---------------------------------------------------------------------------
 
-local Results = kit.Screen:extend{ page = 1, live = true, turn = turn }
+local Results = Requesting:extend{ live = true, turn = turn, setup = function() end }
 
-local find
+local find, MyRequests
 
 --- Searches BookOrbit's sources for the same words and shows that here.
 function Results:look(field)
@@ -89,6 +227,16 @@ function Results:owned(width, height)
     end) }
 end
 
+--- The reader's own request for a result, or nil.
+local function requestFor(result)
+    if not result.requested then return end
+    local key, unsent = Service.outboxKey(result.candidate), result.item and result.item.queued and result.item
+    for _, item in ipairs(mine()) do
+        if unsent and item.id and item.title == unsent.title then result.asked = item.id end -- sent since
+        if item.queued == key or item.id and item.id == result.asked then return item end
+    end
+end
+
 --- library: books the reader has, shown before anything is asked of the sources.
 -- by: "title", "author" or "isbn". results: Requests.group's, marked by checkGroups; nil when the sources
 -- couldn't be asked. partial: a source didn't answer.
@@ -114,13 +262,15 @@ function Results:build(width, height)
     end
     local foot = self.partial and kit.note(width, "Some sources didn't answer, so this may not be everything.") or kit.v(0)
     return kit.col{ head, pagedRows(self, self.results, width, height - foot:getSize().h, function(result, row_h)
-        local book = result.candidate
+        local book, item = result.candidate, requestFor(result)
+        if result.item and not item then result.requested, result.asked = nil, nil end -- cancelled from here
+        result.item = item
         local subtitle = table.concat(book.authors or {}, ", ")
         if book.publishedYear then subtitle = subtitle .. (subtitle ~= "" and ", " or "") .. book.publishedYear end
         if result.asked and not result.requested and not result.owned then
             subtitle = subtitle .. (subtitle ~= "" and " · " or "") .. "Someone has asked for this"
         end
-        local state = result.owned and "In library" or result.requested and "Requested"
+        local state = result.owned and "In library" or item and requestWord(item) or result.requested and "Requested"
         return kit.entry(width, row_h, {
             title = book.title or book.displayTitle, subtitle = subtitle,
             right = state or kit.pill("Request", nil, { color = theme.blue }),
@@ -128,7 +278,9 @@ function Results:build(width, height)
             if result.owned then
                 local owned = app.books:get(result.owned)
                 if owned then details(owned) end
-            elseif not result.requested then self:confirm(result) end
+            elseif item then self:open(item)
+            elseif result.requested then app:push(MyRequests:new{})
+            else self:confirm(result) end
         end)
     end), foot }
 end
@@ -146,6 +298,7 @@ function Results:confirm(result)
         if not sent then return complain(err) end
         result.requested = true
         if sent.request then
+            result.asked = sent.request.id
             local items = { sent.request }
             for _, item in ipairs(app.books:requests()) do
                 if item.id ~= sent.request.id then table.insert(items, item) end
@@ -215,123 +368,7 @@ local function askSearch() kit.prompt({ hint = "Title, author or ISBN", action =
 -- My requests
 ---------------------------------------------------------------------------
 
-local queue -- what waits for people who approve; nil for everybody else
-
---- A screen that shows requests.
-local Requesting = kit.Screen:extend{ page = 1 }
-
-function Requesting:setup() self:load(0.2) end
-
---- Gets the reader's requests, and for approvers what waits for them, in a moment.
-function Requesting:load(delay)
-    if not app.books:reachable() or not app.service.config:hasKey() then return end
-    if self.fetch then UIManager:unschedule(self.fetch) end
-    self.fetch = function()
-        self.fetch = nil
-        local requests = app.service.requests
-        local list, err = requests:list({ limit = Service.POLL_LIMIT })
-        if list then app.books:setRequests(list.items or {}) else app.books:noteFailure(err) end
-        self.problem = err and err.kind == "forbidden" and explain(err) or nil
-        local queue_err
-        if list and requests:rights().approve then queue, queue_err = requests:queue() end
-        if not requests:rights().approve then queue = nil end
-        self:update()
-        if queue_err and queue_err.code == "RIGHT_WITHDRAWN" then complain(queue_err) end
-    end
-    UIManager:scheduleIn(delay, self.fetch)
-end
-
-function Requesting:onCloseWidget()
-    kit.Screen.onCloseWidget(self)
-    if self.fetch then UIManager:unschedule(self.fetch) end
-end
-
---- What was asked for, unsent requests first.
-local function mine()
-    local items = {}
-    for _, entry in ipairs((app.service.outbox:entries())) do
-        if entry.kind == "request" then
-            local body = entry.payload.body
-            table.insert(items, { title = body.title, authors = body.authors, queued = entry.key, error = entry.blocked and entry.error })
-        end
-    end
-    for _, item in ipairs(app.books:requests()) do table.insert(items, item) end
-    return items
-end
-
-local MyRequests = Requesting:extend{ title = "My requests", live = true, turn = turn }
-
---- Shows a request as BookOrbit answered; without one, asks for the lists again.
-function MyRequests:handled(item)
-    if not item then return self:load(0) end
-    local left = {}
-    for _, other in ipairs(queue or {}) do
-        other = other.id == item.id and item or other
-        if app.service.requests:task(other) then table.insert(left, other) end
-    end
-    app.books:updateRequest(item)
-    queue = queue and left
-    self:update()
-    if item.status == "approved" then self:load(3) end -- BookOrbit may start fetching by itself
-end
-
---- Runs a change on the server, then shows the request as it answered.
-function MyRequests:change(item, message, fn)
-    local ok, err = app:busy(message, fn)
-    if not ok then return complain(err) end
-    local function without(list)
-        local items = {}
-        for _, other in ipairs(list) do
-            if other.id ~= item.id then table.insert(items, other) end
-        end
-        return items
-    end
-    app.books:setRequests(without(app.books:requests()))
-    queue = queue and without(queue)
-    self:update()
-end
-
-function MyRequests:tapped(item)
-    local requests = app.service.requests
-    if item.queued then
-        return kit.ask(by(item) .. (item.error and " couldn't be sent. " .. explain(item.error) .. "\n\nPotato tries again when you tap Sync now."
-            or " has not been sent yet. Potato sends it at the next sync."), {
-            { "Remove", function()
-                app.service.outbox:remove(item.queued)
-                self:update()
-            end },
-            { "Close" },
-        })
-    end
-    if Service.onItsWay(item) and app.books:reachable() then
-        local now = app:busy("Checking how far it is", function() return requests:get(item.id) end)
-        if now then
-            item = now
-            app.books:updateRequest(item)
-            self:update()
-        end
-    end
-    local id = item.fulfilled_book_id
-    local book = id and app.books:get(id)
-    local missing = (requests:known()[tostring(item.id)] or {}).handled == "missing"
-    if book or id and not missing then
-        return app:open(book or { id = id, title = item.title, authors = item.authors })
-    end
-    local _, sentence = Service.describe(item, by(item))
-    local settled = item.status == "available" or item.status == "rejected" or item.status == "failed"
-    kit.ask(sentence, {
-        self.handling and { "Close" } or settled and { "Remove from list", function()
-            self:change(item, "Removing the request", function() return requests:dismiss(item.id) end)
-        end } or { "Cancel request", function()
-            self:change(item, "Cancelling your request", function() return requests:cancel(item.id) end)
-        end },
-        requests:task(item) == "choose" and { "Choose a copy", function()
-            require("apps/margin/screens/copies").open(item, function(answer) self:handled(answer) end)
-        end } or not self.handling and { "Close" } or nil,
-    })
-end
-
-local TASKS = { approve = "Approve?", choose = "Choose a copy", review = "Right book?" }
+MyRequests = Requesting:extend{ title = "My requests", live = true, turn = turn }
 
 function MyRequests:build(width, height)
     if not app.service.config:hasKey() then return signInFirst(width, height) end
@@ -353,20 +390,14 @@ function MyRequests:build(width, height)
             }) }
     end
     return kit.col{ label, pagedRows(self, items, width, height, function(item, row_h)
-        local task = not item.queued and app.service.requests:task(item)
-        if not handling and task == "approve" then task = nil end
         local subtitle = table.concat(item.authors or {}, ", ")
         if handling then
             subtitle = subtitle .. (subtitle ~= "" and " · " or "") .. (item.mediaKind == "audiobook" and "Audiobook · " or "") .. "for " .. item.requesterName
         end
         return kit.entry(width, row_h, {
             title = item.title, subtitle = subtitle,
-            right = item.queued and "Not sent yet" or TASKS[task] or (Service.describe(item)),
-        }, function()
-            local act = task == "approve" and Handle.approve or task == "review" and Handle.review
-            if act then return act(item, function(answer) self:handled(answer) end) end
-            self:tapped(item)
-        end)
+            right = requestWord(item, handling),
+        }, function() self:open(item) end)
     end) }
 end
 

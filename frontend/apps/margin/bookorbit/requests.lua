@@ -256,7 +256,7 @@ local function within(text, limit)
     return type(text) == "string" and #text <= limit and text or nil
 end
 
-local function outboxKey(candidate)
+function Requests.outboxKey(candidate)
     return "request:" .. tostring(candidate.provider) .. ":" .. tostring(candidate.providerId)
 end
 
@@ -343,7 +343,7 @@ function Requests:checkGroups(groups)
     end
     for _, group in ipairs(groups) do
         add(group, group.candidate)
-        group.requested = self.ctx.outbox:get(outboxKey(group.candidate)) ~= nil
+        group.requested = self.ctx.outbox:get(Requests.outboxKey(group.candidate)) ~= nil
     end
     for _, group in ipairs(groups) do
         for _, record in ipairs(group.others) do add(group, record) end
@@ -439,7 +439,7 @@ function Requests:submit(candidate, opts)
         return result
     end
     if err.transient and opts.queue_if_offline then
-        self.ctx.outbox:enqueue("request", outboxKey(candidate), { body = body })
+        self.ctx.outbox:enqueue("request", Requests.outboxKey(candidate), { body = body })
         return { queued = true, error = err }
     end
     if opts.choose_for and err.kind == "forbidden" then self:checkRight("choose", err) end
