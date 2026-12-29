@@ -81,6 +81,13 @@ function Reader.attach(ui)
     footer.getBookProgress = function(this) return self:settledProgress() or progress(this) end
     footer.TapFooter, footer.onHoldFooter = done, done
 
+    -- A bookmarked page wears the toolbar's own mark; the stock one is a faint outline.
+    local dogear = ui.view.dogear
+    dogear.setupDogear = pass
+    dogear.icon = kit.icon("bookmark-on", theme.u(24))
+    dogear.vgroup[2] = kit.row{ dogear.icon, kit.h("s") }
+    dogear.vgroup:resetLayout()
+
     ui.view.flipping.paintTo = pass -- corner icons while the engine re-renders
 
     ui.back.onBack = function()

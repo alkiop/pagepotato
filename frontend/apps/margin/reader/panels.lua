@@ -70,12 +70,13 @@ local function toolbar(reader, layer, width)
     local cell = theme.u(82)
     local function leaving(fn) return function() layer:onClose(); fn(reader) end end
     local aa = kit.text("Aa", "toolbar")
+    local marked = reader.ui.bookmark:isPageBookmarked()
     local tools = kit.row{
         kit.action(nil, "Text", leaving(panels.type), { width = cell, mark = aa }),
         kit.action("contents", "Contents", leaving(panels.contents), { width = cell }),
         kit.action("notes", "Notes", leaving(panels.notes), { width = cell }),
         kit.action("search", "Search", leaving(panels.search), { width = cell }),
-        kit.action(reader.ui.bookmark:isPageBookmarked() and "bookmark-on" or "bookmark", "Bookmark", function()
+        kit.action(marked and "bookmark-on" or "bookmark", marked and "Marked" or "Bookmark", function()
             reader.ui.bookmark:onToggleBookmark()
             layer:update()
         end, { width = cell }),
