@@ -102,6 +102,8 @@ local function finish(user)
         app.service.store:save()
         return app:go("setup")
     end
+    -- Someone else's book doesn't stay open.
+    if user.changed and app.reading then app:go("home") end
     while app.stack[#app.stack].signs_in do app:back() end
     app:sync("manual")
 end

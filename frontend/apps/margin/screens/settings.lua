@@ -237,7 +237,7 @@ end
 
 --- Who is signed in, and how the sync is doing.
 local function accountCard(width)
-    local name = app.service.store:ns("account").name or "BookOrbit"
+    local name = (app.service.store:ns("account").name or ""):match("%S.*") or "BookOrbit"
     local size = theme.u(48)
     return kit.card(width, function(inner)
         local avatar = kit.outline(CenterContainer:new{

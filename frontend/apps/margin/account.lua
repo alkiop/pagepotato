@@ -173,14 +173,15 @@ end
 --- Runs `attempt`; when it fails, puts the sign-in that was there back.
 local function keepPrevious(service, attempt)
     local before = service.config:credentials()
-    local user, err = attempt()
-    if user then return user end
+    local ok, user, err = pcall(attempt)
+    if ok and user then return user end
     service:signOut()
     if before.server_url then service:setServer(before.server_url) end
     if before.api_key then service:setCredentials({ api_key = before.api_key }) end
     if before.ko_user and before.ko_key then
         service:setCredentials({ ko_username = before.ko_user, ko_userkey = before.ko_key })
     end
+    if not ok then error(user, 0) end
     return nil, err
 end
 
@@ -440,19 +441,23 @@ end
 
 --- Notes who is signed in. When that is someone else than before, drops what the
 -- last account left behind (queued changes, requests, positions) and returns true.
+-- Downloads are forgotten too: their highlights and pages are the last reader's, and a sync would send them.
 function Account.remember(service, name)
     local store = service.store
     local account = store:ns("account")
     local creds = service.config:credentials()
     local server_changed = account.server and account.server ~= creds.server_url
-    local changed = server_changed or (account.user and account.user ~= creds.ko_user) or false
+    local someone_else = account.user and account.user ~= creds.ko_user
+    local changed = server_changed or someone_else or false
     if changed then
-        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting", "goals" } do
+        for _, ns in ipairs{ "outbox", "requests", "sync", "books", "reading", "downloads", "waiting", "goals", "library" } do
             store:replace(ns, {})
         end
-        if server_changed then store:replace("library", {}) end
     end
-    store:replace("account", { server = creds.server_url, user = creds.ko_user, name = name })
+    -- A blank name would leave nothing to greet.
+    name = (name or ""):match("^%s*(%S.-)%s*$") or creds.ko_user
+    store:replace("account", { server = creds.server_url, user = creds.ko_user, name = name,
+        since = someone_else and service.ctx.clock.now() or account.since })
     store:save()
     return changed
 end

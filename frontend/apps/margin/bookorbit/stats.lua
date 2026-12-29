@@ -96,6 +96,8 @@ end
 function Stats:upload(opts)
     local hash = opts.hash
     local book = self:bookState(hash)
+    -- Pages from before this account came to the device are someone else's.
+    book.statsWatermark = math.max(book.statsWatermark or 0, self.ctx.store:ns("account").since or 0)
     local uploaded, batches = 0, 0
     for _ = 1, Stats.MAX_BATCHES_PER_BOOK do
         local events, rows = self:nextBatch(book, opts.read_events)

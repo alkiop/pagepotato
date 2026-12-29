@@ -81,8 +81,8 @@ function Library:subtitle()
         return collections .. (collections == 1 and " collection, " or " collections, ") .. series .. " series"
     end
     local n = #app.books:list{ filter = self.prefs.filter }
-    local text = count(n) .. named(FILTERS, self.prefs.filter)[3]
-    return n > 0 and text .. ", " .. named(SORTS, self.prefs.sort)[3] or text
+    if n == 0 then return "No books" end -- the page says why
+    return count(n) .. named(FILTERS, self.prefs.filter)[3] .. ", " .. named(SORTS, self.prefs.sort)[3]
 end
 
 --- Order, filter and view in one sheet. The page behind it changes once, when it closes.

@@ -218,7 +218,8 @@ function Reader:onPageUpdate(page)
 end
 
 function Reader:record()
-    if not self.book then return end
+    -- Not in the library once someone else has signed in over the open book.
+    if not self.book or not self.service.delivery:byBook(self.book.id) then return end
     app().books:record(self.book.id, {
         percent = self:percent(), chapter = self:chapter(),
         minutes_left = Format.minutes(self:pageCount() - self:currentPage(), self:speed() or 60), at = os.time(),
