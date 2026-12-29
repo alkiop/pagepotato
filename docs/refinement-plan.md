@@ -1,6 +1,6 @@
 # Refinement plan
 
-From Prannoy's notes on the first test build (2026-12-22). Status: **approved and being built** (2026-12-22, overnight). Mockups: "Potato polish mockups", https://claude.ai/artifact/UY56uARqkq7HSJaMvzpL7L (private to Prannoy).
+From Prannoy's notes on the first test build (2026-12-22). Status: **built** (2026-12-22 to 12-29). Tested in the emulator against the mock server; on the Boox only the groundwork build (space, light) was tried. The new sign-in has not met a real BookOrbit yet. Mockups: "Potato polish mockups", https://claude.ai/artifact/UY56uARqkq7HSJaMvzpL7L (private to Prannoy).
 
 Built on `claude/kind-meitner-07ncaz`, which includes `claude/clever-lamport-qxqpzk`.
 
@@ -110,3 +110,10 @@ The potato is the one reading a book from the approved Welcome mockup (`icons/po
 - Want to read shares Home's shelf with Recently added, as in the mockup.
 - The potato also appears on empty screens.
 - One real sign-in on Prannoy's server is still to be done by him: nobody else has his password.
+
+## Known and left
+
+- Each "Sign in again" makes a new API key and leaves the old one in BookOrbit, up to its limit of 25.
+- After someone else signs in, the previous reader's book files stay on the device without showing in Storage.
+- A changed server address, even http to https, counts as a new server: queued changes and downloads are forgotten.
+- Android asks for file access before Welcome shows. That comes from the launcher's `MainActivity`.
