@@ -55,7 +55,7 @@ local Sleep = kit.Screen:extend{ title = "Sleep" }
 local MINUTES = { 2, 5, 10, 15, 30, 45 }
 
 local function minutesText(minutes)
-    return minutes == math.huge and "Never" or minutes == 1 and "1 minute" or minutes .. " minutes"
+    return minutes == math.huge and "Never" or minutes <= 1 and "1 minute" or minutes .. " minutes"
 end
 
 function Sleep:build(width)
@@ -80,6 +80,7 @@ function Sleep:build(width)
     table.sort(choices)
     for _, minutes in ipairs(choices) do
         table.insert(content, kit.choice(width, minutesText(minutes), minutes == current, function()
+            if minutes == current then return end
             local ok, err = system.setScreenTimeout(minutes)
             if not ok then return kit.ask(err, { { "OK" } }) end
             self:update()

@@ -52,7 +52,7 @@ function Storage:build(width, height)
         kit.item(width, "Books on this device", booksLine(list, total)),
     }
     if #finished > 0 then
-        table.insert(content, kit.item(width, "Remove finished books", tostring(#finished), function()
+        table.insert(content, kit.item(width, "Remove finished books", #finished == 1 and "1 book" or #finished .. " books", function()
             self:remove(finished, #finished == 1 and "Remove 1 finished book from this device?"
                 or "Remove " .. #finished .. " finished books from this device?")
         end))
