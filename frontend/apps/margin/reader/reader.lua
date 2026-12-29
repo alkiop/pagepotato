@@ -84,7 +84,7 @@ function Reader.attach(ui)
     ui.view.flipping.paintTo = pass -- corner icons while the engine re-renders
 
     ui.back.onBack = function()
-        if #ui.link.location_stack > 0 then ui.link:onGoBackLink() else self:leave() end
+        if self:cameFrom() then self:goBack() else self:leave() end
         return true
     end
     ui.link.onGoToExternalLink = function(_, url)
@@ -368,13 +368,13 @@ end
 
 function Reader:goBack() self.ui.link:onGoBackLink() end
 
---- The page "Back" leads to, or nil.
+--- The page "Back" leads to, or nil. Starting to read from the cover leaves no place to go back to.
 function Reader:cameFrom()
     local stack = self.ui.link.location_stack
     local last = stack[#stack]
     if not last then return end
     local page = last.xpointer and self.ui.document:getPageFromXPointer(last.xpointer) or last[1] and last[1].page
-    if page and page ~= self:currentPage() then return page end
+    if page and page > 1 and page ~= self:currentPage() then return page end
 end
 
 ---------------------------------------------------------------------------
