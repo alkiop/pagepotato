@@ -54,6 +54,10 @@ end
 local Sleep = kit.Screen:extend{ title = "Sleep" }
 local MINUTES = { 2, 5, 10, 15, 30, 45 }
 
+local function minutesText(minutes)
+    return minutes == math.huge and "Never" or minutes == 1 and "1 minute" or minutes .. " minutes"
+end
+
 function Sleep:build(width)
     local powerd = Device:getPowerDevice()
     local content = kit.col{
@@ -70,8 +74,12 @@ function Sleep:build(width)
         return content
     end
     local current = system.getScreenTimeout()
-    for _, minutes in ipairs(MINUTES) do
-        table.insert(content, kit.choice(width, minutes .. " minutes", minutes == current, function()
+    local choices = { unpack(MINUTES) }
+    -- Set in Android to something we don't offer.
+    if current and not util.arrayContains(MINUTES, current) then table.insert(choices, current) end
+    table.sort(choices)
+    for _, minutes in ipairs(choices) do
+        table.insert(content, kit.choice(width, minutesText(minutes), minutes == current, function()
             local ok, err = system.setScreenTimeout(minutes)
             if not ok then return kit.ask(err, { { "OK" } }) end
             self:update()
@@ -271,7 +279,7 @@ function Settings:build(width)
     group("Device", {
         { "Wi-Fi", wifiValue(), file("settings_wifi") },
         { "Light", lightValue(), page(Light) },
-        { "Sleep", timeout and "After " .. timeout .. " minutes" or "Set by the device", page(Sleep) },
+        { "Sleep", timeout == math.huge and "Never" or timeout and "After " .. minutesText(timeout) or "Set by the device", page(Sleep) },
         { "Device setup", left > 0 and left .. " to do" or "Done", page(Checklist) },
     })
     group("Reading", {

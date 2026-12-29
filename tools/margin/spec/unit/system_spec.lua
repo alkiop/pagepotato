@@ -36,6 +36,13 @@ describe("Margin system", function()
         assert.is_nil((system.wifi.startScan()))
     end)
 
+    it("knows a screen that never sleeps", function()
+        assert.is_true(system.setScreenTimeout(10))
+        assert.are.equal(10, system.getScreenTimeout())
+        system.setScreenTimeout(35791) -- Android's largest number of milliseconds
+        assert.are.equal(math.huge, system.getScreenTimeout())
+    end)
+
     it("provides the BookOrbit secret store interface", function()
         local store = system.secretStore()
         assert.is_true(store:set("api_key", "bok_x"))

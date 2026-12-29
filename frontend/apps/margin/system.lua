@@ -217,8 +217,11 @@ end
 function system.installApk(path) return call("installApk", path) end
 function system.version() return call("version") end
 
---- Minutes until the screen sleeps.
-function system.getScreenTimeout() return call("getTimeout") end
+--- Minutes until the screen sleeps; math.huge when it never does, which Android keeps as the longest time it can count.
+function system.getScreenTimeout()
+    local minutes, err = call("getTimeout")
+    return minutes and minutes >= 35791 and math.huge or minutes, err
+end
 function system.setScreenTimeout(minutes)
     assert(type(minutes) == "number" and minutes > 0, "timeout must be a positive number of minutes")
     return call("setTimeout", minutes)
